@@ -25,3 +25,7 @@ jobs:
       - run: npx vitest run tests/unit/real-map-firstlight.test.ts tests/unit/firstlight-layers.test.ts tests/unit/wonderdraft-map-file.test.ts
       - run: node --check tests/e2e/real-map-firstlight.mjs
       - run: npm run build
+      - if: runner.os == 'Linux'
+        run: npm test
+      - if: runner.os == 'Windows'
+        run: node tests/e2e/windows-gpu-harness-smoke.mjs
