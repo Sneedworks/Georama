@@ -12,7 +12,9 @@ if ((args.length !== 1 && args.length !== 2) || !/\.wonderdraft_map$/i.test(args
 let preview;
 try {
   const crop = args.length === 2 ? parseCrop(args[1]) : undefined;
-  preview = prepareMapPreview(await readLocalMap(args[0]), crop);
+  const map = await readLocalMap(args[0]);
+  console.log(`LOCAL MAP VERSION ${map.version} (terrain preview only)`);
+  preview = prepareMapPreview(map, crop);
 } catch (error) {
   // Errors may include private paths or map details. Keep them in the local terminal.
   console.error(`FAIL local map extraction: ${error.message}`);

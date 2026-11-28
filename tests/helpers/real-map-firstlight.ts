@@ -1,8 +1,9 @@
 // Local test utility only; no renderer IPC or production file access.
 import { open } from 'node:fs/promises';
-import { readGcpfHeader } from '../../src/core/formats/gcpf.ts';
-import { readWdMap, validateWdMap } from '../../src/core/formats/wonderdraft-map-file.ts';
-import type { WdMap } from '../../src/core/formats/wonderdraft-map.ts';
+import { decodeGcpf, readGcpfHeader } from '../../src/core/formats/gcpf.ts';
+import { validateWdMap } from '../../src/core/formats/wonderdraft-map-file.ts';
+import { wdMapFromGd, WD_LIMITS, type WdMap } from '../../src/core/formats/wonderdraft-map.ts';
+import { decodeStoreVar, GdDict, GdObject, type GdValue } from '../../src/core/formats/godot-var.ts';
 import { buildFirstLightLayers, type RgbaRaster } from '../../src/core/firstlight/layers.ts';
 import { thresholdFromWaterLevel } from '../../src/renderer/render/compose/classify.ts';
 
@@ -17,8 +18,83 @@ export interface Crop {
   readonly height: number;
 }
 
+// Observed legacy v12 terrain subset only. Not a complete WdMap and not writable.
+interface LegacyRaster extends RgbaRaster {
+  readonly format: 'RGBA8';
+  readonly mipmaps: false;
+}
+
+export interface LegacyTerrain {
+  readonly version: 12;
+  readonly mapWidth: number;
+  readonly mapHeight: number;
+  readonly waterLevel: number;
+  readonly mask: LegacyRaster;
+  readonly ground: LegacyRaster;
+  readonly waterTint: LegacyRaster;
+}
+
+type PreviewMap = WdMap | LegacyTerrain;
+
+function required(dict: GdDict, key: string): GdValue {
+  const matches = dict.entries.filter(([k]) => k === key);
+  if (matches.length !== 1) throw new Error(`Expected exactly one ${key} field`);
+  return matches[0][1];
+}
+
+function side(value: GdValue, name: string): number {
+  const n = typeof value === 'bigint' ? Number(value) : value;
+  if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 1 || n > WD_LIMITS.maxRasterSide) {
+    throw new Error(`Invalid ${name} extent`);
+  }
+  return n;
+}
+
+function legacyRaster(value: GdValue, name: string): LegacyRaster {
+  if (!(value instanceof GdObject) || value.cls !== 'Image') throw new Error(`Expected Image for ${name}`);
+  const props = value.props.filter(([k]) => k === 'data');
+  if (props.length !== 1 || !(props[0][1] instanceof GdDict)) throw new Error(`Invalid ${name} Image data`);
+  const fields = props[0][1];
+  const w = required(fields, 'width');
+  const h = required(fields, 'height');
+  if (typeof w !== 'bigint' || typeof h !== 'bigint') throw new Error(`Expected integer raster extents for ${name}`);
+  const width = side(w, name);
+  const height = side(h, name);
+  const data = required(fields, 'data');
+  if (required(fields, 'format') !== 'RGBA8' || required(fields, 'mipmaps') !== false ||
+      !(data instanceof Uint8Array) || data.length !== width * height * 4) {
+    throw new Error(`Invalid ${name} non-mipmapped RGBA8 data`);
+  }
+  return { width, height, data, format: 'RGBA8', mipmaps: false };
+}
+
+export function decodePreviewMap(bytes: Uint8Array): PreviewMap {
+  const header = readGcpfHeader(bytes, { maxTotalSize: MAX_PAYLOAD_BYTES });
+  if (bytes.length - header.dataEnd !== 4 ||
+      bytes[header.dataEnd] !== 71 || bytes[header.dataEnd + 1] !== 67 ||
+      bytes[header.dataEnd + 2] !== 80 || bytes[header.dataEnd + 3] !== 70) {
+    throw new Error('Invalid GCPF footer or trailing bytes');
+  }
+  const root = decodeStoreVar(decodeGcpf(bytes, { maxTotalSize: MAX_PAYLOAD_BYTES }).payload);
+  if (!(root instanceof GdDict)) throw new Error('Expected map dictionary');
+  const version = required(root, 'version');
+  if (version === 15n) return wdMapFromGd(root); // existing complete v15 schema, unchanged
+  if (version !== 12n) throw new Error('Unsupported preview version (only 12 and 15)');
+  const mapWidth = side(required(root, 'map_width'), 'map_width');
+  const mapHeight = side(required(root, 'map_height'), 'map_height');
+  const waterLevel = required(root, 'water_level');
+  if (typeof waterLevel !== 'number' || !thresholdFromWaterLevel(waterLevel).ok) throw new Error('Invalid water level');
+  const mask = legacyRaster(required(root, 'mask'), 'mask');
+  const ground = legacyRaster(required(root, 'ground'), 'ground');
+  const waterTint = legacyRaster(required(root, 'water_tint'), 'water_tint');
+  for (const raster of [mask, ground, waterTint]) {
+    if (raster.width !== mapWidth || raster.height !== mapHeight) throw new Error('Legacy terrain extents must match map dimensions');
+  }
+  return { version: 12, mapWidth, mapHeight, waterLevel, mask, ground, waterTint };
+}
+
 /** Explicitly selected local file, read-only. Not a substitute for the production secure reader. */
-export async function readLocalMap(file: string): Promise<WdMap> {
+export async function readLocalMap(file: string): Promise<PreviewMap> {
   const handle = await open(file, 'r');
   let bytes: Uint8Array;
   try {
@@ -40,9 +116,7 @@ export async function readLocalMap(file: string): Promise<WdMap> {
   } finally {
     await handle.close();
   }
-  // Check the decoded-size cap before the existing decoder allocates the payload.
-  readGcpfHeader(bytes, { maxTotalSize: MAX_PAYLOAD_BYTES });
-  return readWdMap(bytes);
+  return decodePreviewMap(bytes);
 }
 
 export function parseCrop(value: string): Crop {
@@ -69,8 +143,8 @@ function downsample(raster: RgbaRaster, width: number, height: number): RgbaRast
   return { width, height, data };
 }
 
-export function prepareMapPreview(map: WdMap, crop?: Crop) {
-  if (validateWdMap(map).length !== 0) throw new Error('Map failed existing schema validation');
+export function prepareMapPreview(map: PreviewMap, crop?: Crop) {
+  if (map.version === 15 && validateWdMap(map).length !== 0) throw new Error('Map failed existing schema validation');
   const { mask, ground, waterTint } = map;
   for (const raster of [mask, ground, waterTint]) {
     if (raster.format !== 'RGBA8' || raster.mipmaps ||
