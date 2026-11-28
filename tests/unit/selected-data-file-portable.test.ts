@@ -23,7 +23,9 @@ beforeAll(async () => {
     await fs.access(path.join(checkoutRoot, 'out', 'windows', 'georama-win-selected-read.exe'));
   }
 });
-beforeEach(() => vi.mocked(spawn).mockClear());
+// A hook return value can be treated as a cleanup callback by Vitest.
+// Do not return the callable spawn mock from mockClear().
+beforeEach(() => { vi.mocked(spawn).mockClear(); });
 afterEach(async () => {
   vi.restoreAllMocks();
   vi.mocked(spawn).mockClear();
