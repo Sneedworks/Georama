@@ -119,7 +119,9 @@ describe('public selected-file contract: limits and admission', () => {
     const payload = Uint8Array.from({ length: 1024 * 1024 + 17 }, (_, i) => (i * 31 + (i >>> 12)) & 255);
     await fs.writeFile(file, payload);
     await fails(readSelectedDataFile(file, payload.length - 1), 'LIMIT');
-    expect(await readSelectedDataFile(file, payload.length)).toEqual(payload);
+    const bytes = await readSelectedDataFile(file, payload.length);
+    expect(bytes.byteLength).toBe(payload.byteLength);
+    expect(Buffer.compare(bytes, payload)).toBe(0);
   });
 });
 describe('public selected-file contract: lexical admission', () => {
