@@ -1,0 +1,44 @@
+name: D2 core verification (fork only)
+on:
+  push:
+    branches: ['test/d2-symbol-selection-gates']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  red:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '049aa1de3821bc398cd4b77fd7dc86d28d1f7912'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: New tests before implementation (must fail because modules are absent)
+        shell: bash
+        run: |
+          set +e
+          npx vitest run tests/unit/edit-symbol-selection.test.ts tests/unit/edit-symbol-groups.test.ts 2>&1 | tee red.log
+          status=${PIPESTATUS[0]}
+          set -e
+          test "$status" -ne 0
+          grep -E 'symbol-selection|symbol-groups' red.log
+  green:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 'bc3677a878cf165ece02162f52fca1aa9b1a98fc'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: node --version
+      - run: npm ci
+      - run: npx vitest run tests/unit/edit-symbol-selection.test.ts tests/unit/edit-symbol-groups.test.ts
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
