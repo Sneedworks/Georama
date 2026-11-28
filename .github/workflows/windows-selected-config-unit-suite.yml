@@ -1,0 +1,29 @@
+name: Selected config unit coverage (fork only)
+on:
+  push:
+    branches: ['test/windows-selected-config-unit-suite-ci']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  red:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 'e6546443e694b9896fe2866150bb10ff2fe6af83'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Observe baseline exclusion
+        shell: bash
+        run: |
+          set +e
+          npx vitest run tests/unit/test-platform-suites.test.ts > /tmp/config-red.txt 2>&1
+          code=$?
+          cat /tmp/config-red.txt
+          test "$code" -ne 0
+          grep -F 'win32: tests/unit/selected-config-file.test.ts' /tmp/config-red.txt
+          grep -E '1 failed.*2 passed' /tmp/config-red.txt
