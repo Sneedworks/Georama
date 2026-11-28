@@ -26,3 +26,28 @@ jobs:
           cat /tmp/boundary-red.txt
           test "$code" -ne 0
           grep -F 'boundary-windows.mjs' /tmp/boundary-red.txt
+
+  green:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '31c4e0ae1c9ae98d5341d9ffdb929a8fba7b4891'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npx vitest run tests/unit/boundary-windows.test.ts tests/unit/windows-e2e-reliability.test.ts
+      - run: node --check tests/e2e/boundary.mjs
+      - run: npm run build
+      - if: runner.os == 'Linux'
+        run: npm test
+      - if: runner.os == 'Windows'
+        run: node tests/e2e/boundary.mjs
