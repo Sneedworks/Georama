@@ -185,7 +185,7 @@ describe('hostile inputs stay fast and capped', () => {
     expect(err.offset).toBe(0);
   });
 
-  it('rejects the 1,000,001st point at its start offset', () => {
+  it('rejects the (10^6 + 1)st point at its start offset', () => {
     const unit = 'Vector2(1,2),';
     const text = `[${unit.repeat(1000001)}]`;
     expect(text.length).toBeLessThan(POINTS_LIMITS.maxTextLength);
