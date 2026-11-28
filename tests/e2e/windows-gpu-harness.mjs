@@ -1,6 +1,7 @@
 // Native Windows test-only launch. Own the actual Electron process, not an
 // intermediate Node launcher, so taskkill /T can target its process tree.
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -23,6 +24,48 @@ function waitForExit(child, timeoutMs) {
     child.once('exit', onExit);
     if (hasExited(child)) finish(true);
   });
+}
+
+const execFileAsync = promisify(execFile);
+
+// Browser.close belongs to the browser target, not a renderer/page target.
+// Keep this best-effort request bounded, including socket establishment.
+async function closeBrowser(port) {
+  const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
+    signal: AbortSignal.timeout(750),
+  });
+  if (!response.ok) throw new Error(`Browser debugger HTTP ${response.status}`);
+  const { webSocketDebuggerUrl } = await response.json();
+  const url = new URL(webSocketDebuggerUrl);
+  if (url.protocol !== 'ws:' || url.hostname !== '127.0.0.1' ||
+      url.port !== String(port) || !url.pathname.startsWith('/devtools/browser/')) {
+    throw new Error('Unexpected browser debugger URL');
+  }
+  const socket = new WebSocket(url);
+  try {
+    await new Promise((resolve, reject) => {
+      const finish = (error) => {
+        clearTimeout(timer);
+        if (error) reject(error);
+        else resolve();
+      };
+      const timer = setTimeout(() => finish(new Error('Browser.close timed out')), 1000);
+      socket.addEventListener('open', () => {
+        try { socket.send(JSON.stringify({ id: 1, method: 'Browser.close' })); }
+        catch (error) { finish(error); }
+      }, { once: true });
+      socket.addEventListener('message', ({ data }) => {
+        try {
+          const reply = JSON.parse(String(data));
+          if (reply.id === 1) finish(reply.error ? new Error(JSON.stringify(reply.error)) : undefined);
+        } catch (error) { finish(error); }
+      });
+      socket.addEventListener('close', () => finish(), { once: true });
+      socket.addEventListener('error', () => finish(new Error('Browser debugger connection failed')), { once: true });
+    });
+  } finally {
+    socket.close();
+  }
 }
 
 export async function launchWindowsApp(root, freePort) {
@@ -60,25 +103,38 @@ export async function launchWindowsApp(root, freePort) {
   const shutdown = () => {
     shutdownPromise ??= (async () => {
       try {
-        // Ask the actual browser to close before closing the debugger sockets.
-        // On startup failure there may be no connection: go straight to taskkill.
-        const connection = connections[0];
-        if (connection && !hasExited(child)) {
-          try { await connection.send('Browser.close', {}, 1000); } catch { /* target can close first */ }
+        const connected = connections.length > 0;
+        if (connected && !hasExited(child)) {
+          try { await closeBrowser(rendererPort); }
+          catch (error) { console.warn(`CLEANUP browser close: ${error.message}`); }
         }
         for (const page of connections) {
           try { page.close(); } catch { /* already disconnected */ }
         }
-        if (connection) await waitForExit(child, 1500);
+        // GPU contexts and the GPU subprocess can take longer to release than
+        // a welcome-screen-only smoke. Keep waiting for the actual child exit.
+        if (connected) await waitForExit(child, 3500);
         if (!hasExited(child)) {
-          const result = spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], {
-            stdio: 'ignore', windowsHide: true, timeout: 3000,
-          });
-          const exited = await waitForExit(child, 1500);
-          if (!exited) {
-            throw new Error(`Windows Electron did not exit (taskkill status=${result.status}, error=${result.error?.code ?? 'none'})`);
+          let diagnostic = 'taskkill completed';
+          try {
+            // Do not block the Node event loop while waiting on Windows.
+            const result = await execFileAsync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], {
+              windowsHide: true, timeout: 3000, maxBuffer: 16384,
+            });
+            diagnostic = String(result.stdout || result.stderr).trim() || diagnostic;
+          } catch (error) {
+            diagnostic = [error.code, error.stderr, error.stdout, error.message].filter(Boolean).join(' ').trim();
+          }
+          if (!await waitForExit(child, 1500)) {
+            // Diagnostic only. Do not treat a missing PID or a taskkill return
+            // code as proof that the owned child has exited.
+            let pidState = 'present';
+            try { process.kill(child.pid, 0); }
+            catch (error) { pidState = error.code ?? error.message; }
+            throw new Error(`Windows Electron exit not observed (pid=${child.pid}, probe=${pidState}): ${diagnostic}`);
           }
         }
+        console.log(`CLEANUP Windows Electron exited (code=${child.exitCode}, signal=${child.signalCode})`);
       } finally {
         await rm(temporaryDirectory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
