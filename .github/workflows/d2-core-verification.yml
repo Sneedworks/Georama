@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 'bc3677a878cf165ece02162f52fca1aa9b1a98fc'
+          ref: '42cb1afa1202af2c33304a2bdf0343e3a0b46775'
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
