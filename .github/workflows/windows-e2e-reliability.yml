@@ -1,4 +1,4 @@
-name: Windows E2E reliability (fork only)
+name: Windows E2E readiness timeout regression (fork only)
 on:
   push:
     branches: ['test/windows-e2e-reliability-ci']
@@ -11,41 +11,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: '4a3568384c02645e33e93cc949e1ce9501743624'
+          ref: 'fbd19438c85f7b2bce6de99f2753447a290b1e7b'
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - name: Record baseline regression failure
+      - name: Observe regression before correction
         shell: bash
         run: |
           set +e
-          npx vitest run tests/unit/windows-e2e-reliability.test.ts > /tmp/reliability-red.txt 2>&1
+          npx vitest run tests/unit/windows-e2e-reliability.test.ts > /tmp/readiness-red.txt 2>&1
           code=$?
-          cat /tmp/reliability-red.txt
+          cat /tmp/readiness-red.txt
           test "$code" -ne 0
-          grep -E 'windows-process-tree|windows-editor-ready' /tmp/reliability-red.txt
-
-  green:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 'bb06e44ce90b822808418fcc146db5d8cbc4fb28'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npx vitest run tests/unit/windows-e2e-reliability.test.ts tests/unit/real-map-firstlight.test.ts tests/unit/firstlight-layers.test.ts
-      - run: npm run build
-      - if: runner.os == 'Linux'
-        run: npm test
-      - if: runner.os == 'Windows'
-        run: node tests/e2e/windows-gpu-harness-smoke.mjs
+          grep -E '2 failed.*7 passed' /tmp/readiness-red.txt
+          grep -F 'Runtime.evaluate timed out' /tmp/readiness-red.txt
