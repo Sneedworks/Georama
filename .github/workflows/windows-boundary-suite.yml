@@ -1,4 +1,4 @@
-name: Windows boundary suite (fork only)
+name: Windows boundary media permission regression (fork only)
 on:
   push:
     branches: ['test/windows-boundary-suite-ci']
@@ -11,43 +11,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 'e2a28e566af6c02cf91d8b46fa2e999466106264'
+          ref: '91b72b9d87e125ae7885ea9dbf9601a3cb9436a5'
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - name: Observe baseline
+      - name: Observe missing baseline helper
         shell: bash
         run: |
           set +e
-          npx vitest run tests/unit/boundary-windows.test.ts > /tmp/boundary-red.txt 2>&1
+          npx vitest run tests/unit/boundary-media-permission.test.ts > /tmp/media-red.txt 2>&1
           code=$?
-          cat /tmp/boundary-red.txt
+          cat /tmp/media-red.txt
           test "$code" -ne 0
-          grep -F 'boundary-windows.mjs' /tmp/boundary-red.txt
-
-  green:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: '31c4e0ae1c9ae98d5341d9ffdb929a8fba7b4891'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npx vitest run tests/unit/boundary-windows.test.ts tests/unit/windows-e2e-reliability.test.ts
-      - run: node --check tests/e2e/boundary.mjs
-      - run: npm run build
-      - if: runner.os == 'Linux'
-        run: npm test
-      - if: runner.os == 'Windows'
-        run: node tests/e2e/boundary.mjs
+          grep -F 'boundary-media-permission.mjs' /tmp/media-red.txt
