@@ -2,7 +2,7 @@ import { assertEqual, assertThrowsGlAsync, freshCanvas, type GpuCase } from './i
 import { createGlContext } from '../../src/renderer/render/gl/context.ts';
 import { createFramebuffer, readTexels } from '../../src/renderer/render/gl/fbo.ts';
 import { GlBudget } from '../../src/renderer/render/gl/budget.ts';
-import { uploadRasterLayer, type RasterSource } from '../../src/renderer/render/layers/raster-upload.ts';
+import { uploadRasterLayer, type RasterSource, type UploadedLayer } from '../../src/renderer/render/layers/raster-upload.ts';
 
 const LW = 37;
 const LH = 23;
@@ -35,6 +35,56 @@ function buildLayer(pattern: (x: number, y: number) => readonly [number, number,
   return data;
 }
 
+// Hand-computed: a row is 37 * 4 = 148 bytes and LAYER_CHUNK_BYTES 444 holds three rows, so the 23 rows split into eight chunks at rows 0, 3, ..., 21.
+// A yield follows every upload except the last, and each yield resumes before the next upload.
+const EXPECTED_UPLOAD_ORDER = [
+  'upload@0', 'yield', 'resumed',
+  'upload@3', 'yield', 'resumed',
+  'upload@6', 'yield', 'resumed',
+  'upload@9', 'yield', 'resumed',
+  'upload@12', 'yield', 'resumed',
+  'upload@15', 'yield', 'resumed',
+  'upload@18', 'yield', 'resumed',
+  'upload@21',
+].join('|');
+
+// Runs uploadRasterLayer and records the row offset of every texSubImage2D call and every yield.
+// A missing yield, or a yield that does not wait for its resume, changes the recorded order.
+async function uploadWithOrder(
+  gl: WebGL2RenderingContext,
+  layer: { readonly label: string; readonly data: Uint8Array },
+): Promise<{ uploaded: UploadedLayer; order: string }> {
+  const order: string[] = [];
+  const recorded = gl as unknown as { texSubImage2D: (...args: unknown[]) => void };
+  const original = recorded.texSubImage2D.bind(gl);
+  recorded.texSubImage2D = (...args: unknown[]) => {
+    order.push(`upload@${String(args[3])}`);
+    original(...args);
+  };
+  try {
+    const uploaded = await uploadRasterLayer(
+      gl,
+      { width: LW, height: LH, format: 'RGBA8', data: layer.data },
+      {
+        maxChunkBytes: LAYER_CHUNK_BYTES,
+        label: layer.label,
+        yieldFrame: () => {
+          order.push('yield');
+          return new Promise<void>((resolve) => {
+            setTimeout(() => {
+              order.push('resumed');
+              resolve();
+            }, 0);
+          });
+        },
+      },
+    );
+    return { uploaded, order: order.join('|') };
+  } finally {
+    Reflect.deleteProperty(gl, 'texSubImage2D');
+  }
+}
+
 async function chunkedUploadExact(): Promise<void> {
   const canvas = freshCanvas();
   const context = createGlContext(canvas);
@@ -46,12 +96,9 @@ async function chunkedUploadExact(): Promise<void> {
       { label: 'waterTint', data: buildLayer(waterTintPattern) },
     ];
     for (const layer of layers) {
-      const uploaded = await uploadRasterLayer(
-        gl,
-        { width: LW, height: LH, format: 'RGBA8', data: layer.data },
-        { maxChunkBytes: LAYER_CHUNK_BYTES, label: layer.label },
-      );
+      const { uploaded, order } = await uploadWithOrder(gl, layer);
       try {
+        assertEqual(order, EXPECTED_UPLOAD_ORDER, `${layer.label} upload and yield order`);
         assertEqual(uploaded.chunks, 8, `${layer.label} chunks`);
         assertEqual(uploaded.yields, 7, `${layer.label} yields`);
         const fb = createFramebuffer(gl, [uploaded.texture]);
