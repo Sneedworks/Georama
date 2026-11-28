@@ -28,7 +28,7 @@ describe('Windows editor readiness', () => {
     let calls = 0;
     const child = { exitCode: null, signalCode: null };
     await waitForEditorReady({ evaluate: async () => ++calls >= 3 }, child, { timeoutMs: 500, intervalMs: 1 });
-    expect(calls).toBe(3);
+    expect(calls).toBe(4);
   });
   it('allows a transient navigation context replacement, but checks liveness after evaluation', async () => {
     let calls = 0;
@@ -37,7 +37,7 @@ describe('Windows editor readiness', () => {
       if (++calls === 1) throw new Error('Execution context was destroyed');
       return true;
     } }, child, { timeoutMs: 500, intervalMs: 1 });
-    expect(calls).toBe(2);
+    expect(calls).toBe(3);
     await expect(waitForEditorReady({ evaluate: async () => {
       child.exitCode = 1;
       return true;
@@ -67,6 +67,19 @@ describe('Windows editor readiness', () => {
     expect(ipc).toBe(1);
   });
 
+  it('bounds repeated document response timeouts and never issues IPC', async () => {
+    let ipc = 0;
+    const child = { exitCode: null, signalCode: null };
+    await expect(waitForEditorReady({ evaluate: async (expression) => {
+      if (expression.includes('await window.georama.getAppInfo()')) ipc++;
+      throw new Error('Runtime.evaluate timed out');
+    } }, child, { timeoutMs: 30, intervalMs: 2 })).rejects.toThrow(/not ready.*Runtime.evaluate timed out/);
+    expect(ipc).toBe(0);
+  });
+  it('rejects an invalid IPC result', async () => {
+    const child = { exitCode: null, signalCode: null };
+    await expect(waitForEditorReady({ evaluate: async expression => !expression.includes('await window.georama.getAppInfo()') }, child, { timeoutMs: 500, intervalMs: 1 })).rejects.toThrow(/unexpected application information/);
+  });
   it('fails early when Electron exits instead of treating a blank page as ready', async () => {
     const child = { exitCode: 1, signalCode: null };
     await expect(waitForEditorReady({ evaluate: async () => true }, child, { timeoutMs: 500, intervalMs: 1 })).rejects.toThrow(/exited/);

@@ -35,7 +35,7 @@ const execFileAsync = promisify(execFile);
 // Keep this best-effort request bounded, including socket establishment.
 async function closeBrowser(port) {
   const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
-    signal: AbortSignal.timeout(750),
+    signal: AbortSignal.timeout(2500),
   });
   if (!response.ok) throw new Error(`Browser debugger HTTP ${response.status}`);
   const { webSocketDebuggerUrl } = await response.json();
@@ -52,7 +52,7 @@ async function closeBrowser(port) {
         if (error) reject(error);
         else resolve();
       };
-      const timer = setTimeout(() => finish(new Error('Browser.close timed out')), 1000);
+      const timer = setTimeout(() => finish(new Error('Browser.close timed out')), 2500);
       socket.addEventListener('open', () => {
         try { socket.send(JSON.stringify({ id: 1, method: 'Browser.close' })); }
         catch (error) { finish(error); }
@@ -131,7 +131,7 @@ export async function launchWindowsApp(root, freePort) {
         }
         // GPU contexts and the GPU subprocess can take longer to release than
         // a welcome-screen-only smoke. Keep waiting for the actual child exit.
-        if (connected) await waitForExit(child, 3500);
+        if (connected) await waitForExit(child, 5000);
         if (!hasExited(child)) {
           let diagnostic = 'taskkill completed';
           try {
@@ -190,7 +190,11 @@ export async function launchWindowsApp(root, freePort) {
     throw error;
   }
   const waitForReady = async page => {
-    try { await waitForEditorReady(page, child); }
+    const start = performance.now();
+    try {
+      await waitForEditorReady(page, child);
+      console.log(`READY Windows editor and preload (${Math.round(performance.now() - start)} ms)`);
+    }
     catch (error) { throw new Error(`${error.message}; Electron stderr tail: ${stderr}`); }
   };
   return { child, temporaryDirectory, connections, rendererPort, shutdown, waitForReady, observeTree };
