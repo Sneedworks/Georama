@@ -45,6 +45,10 @@ export type SavePngResult =
 
 export interface GeoramaApi {
   getAppInfo(): Promise<AppInfo>;
+}
+
+/** The viewer's file calls: their own surface, so window.georama stays getAppInfo-only. */
+export interface ViewerApi {
   openMap(): Promise<OpenMapResult>;
   savePng(bytes: Uint8Array, suggestedName: string): Promise<SavePngResult>;
 }

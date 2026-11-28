@@ -130,7 +130,7 @@ export function App() {
 
   const open = useCallback(() => {
     update({ kind: 'busy', text: 'Choosing a map…' });
-    void window.georama.openMap().then(load, () => update({ kind: 'error', text: 'open ipc' }));
+    void window.georamaViewer.openMap().then(load, () => update({ kind: 'error', text: 'open ipc' }));
   }, [load, update]);
 
   const save = useCallback(() => {
@@ -142,7 +142,7 @@ export function App() {
         return;
       }
       const name = `${loadedRef.current?.name ?? 'view'}.png`;
-      void window.georama.savePng(result.bytes, name).then(
+      void window.georamaViewer.savePng(result.bytes, name).then(
         (saved) => update(saved.saved ? { kind: 'ok', text: 'Saved.' } : { kind: 'error', text: `save ${saved.code}` }),
         () => update({ kind: 'error', text: 'save ipc' }),
       );
