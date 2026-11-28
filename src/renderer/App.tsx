@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { BRAND } from '../shared/brand';
-import type { OpenMapResult } from '../shared/ipc';
+import type { AppInfo, OpenMapResult } from '../shared/ipc';
 import { createGlContext, type GlContext } from './render/gl/context.ts';
 import { decodeForDisplay } from './viewer/open.ts';
 import { exportCanvas } from './viewer/export.ts';
@@ -36,6 +36,8 @@ export function App() {
   const [status, setStatus] = useState<Status>({ kind: 'idle', text: 'No map open.' });
   const statusRef = useRef<Status>(status);
   const [loadedName, setLoadedName] = useState<string | null>(null);
+  const [info, setInfo] = useState<AppInfo | null>(null);
+  const [infoUnavailable, setInfoUnavailable] = useState(false);
   const openedRef = useRef(false);
 
   /** One writer for the status, so the effect below can read it without depending on it. */
@@ -146,6 +148,16 @@ export function App() {
       );
     });
   }, [update]);
+
+  useEffect(() => {
+    // Welcome line, the public main's pattern: the info is read once, and a rejected read is shown.
+    let active = true;
+    void window.georama.getAppInfo().then(
+      (result) => { if (active) setInfo(result); },
+      () => { if (active) setInfoUnavailable(true); },
+    );
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     // Register the read-only reporter before anything that can throw, so a failure is visible
@@ -273,6 +285,11 @@ export function App() {
         <h1>{BRAND.name}</h1>
         <button type="button" onClick={open}>Open map…</button>
         <button type="button" onClick={save} disabled={loadedName === null}>Save view as PNG…</button>
+        <span class="app-info" aria-live="polite">
+          {info
+            ? `v${info.version} · Electron ${info.electron} · Chromium ${info.chrome}`
+            : infoUnavailable ? 'App information unavailable.' : 'Starting…'}
+        </span>
         <span class="status" aria-live="polite" data-kind={status.kind}>{status.text}</span>
       </header>
       <section
