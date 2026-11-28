@@ -26,3 +26,26 @@ jobs:
           cat /tmp/reliability-red.txt
           test "$code" -ne 0
           grep -E 'windows-process-tree|windows-editor-ready' /tmp/reliability-red.txt
+
+  green:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 'e7573397909e2bbce2d2958d410b715bdcd4cf48'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npx vitest run tests/unit/windows-e2e-reliability.test.ts tests/unit/real-map-firstlight.test.ts tests/unit/firstlight-layers.test.ts
+      - run: npm run build
+      - if: runner.os == 'Linux'
+        run: npm test
+      - if: runner.os == 'Windows'
+        run: node tests/e2e/windows-gpu-harness-smoke.mjs
