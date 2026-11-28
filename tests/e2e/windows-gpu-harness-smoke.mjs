@@ -1,11 +1,12 @@
 // Native smoke of the GPU-capable harness; not a GPU capability or driver test.
 import assert from 'node:assert/strict';
 import { stat } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { connect, launchApp, targetAt } from './harness.mjs';
 
 if (process.platform !== 'win32') throw new Error('Windows only');
 
-async function check(useConnection) {
+async function check(useConnection, abrupt = false) {
   const app = await launchApp();
   try {
     assert.ok(app.child.pid);
@@ -25,6 +26,12 @@ async function check(useConnection) {
       const live = await app.observeTree();
       assert.ok(live.some(p => p.pid === app.child.pid), 'positive control: OS snapshot sees Electron root');
       assert.ok(live.some(p => p.pid !== app.child.pid), 'positive control: OS snapshot sees Electron descendants');
+      if (abrupt) {
+        assert.equal(app.child.kill(), true, 'force termination of the owned Electron root');
+        const deadline = Date.now() + 5000;
+        while (app.child.exitCode === null && app.child.signalCode === null && Date.now() < deadline) await delay(50);
+        assert.ok(app.child.exitCode !== null || app.child.signalCode !== null, 'positive control: root exited before cleanup');
+      }
     }
   } finally {
     const shutdown = app.shutdown();
@@ -42,3 +49,6 @@ for (let i = 1; i <= 3; i++) {
 }
 await check(false);
 console.log('PASS Windows shutdown without debugger connection, observed process and profile cleanup');
+
+await check(true, true);
+console.log('PASS Windows cleanup after abrupt Electron root exit');

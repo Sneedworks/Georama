@@ -19,7 +19,15 @@ export async function waitForEditorReady(page, child, { timeoutMs = 15_000, inte
   };
   do {
     assertLive();
-    const ready = await page.evaluate(readiness, Math.max(1, Math.min(1500, deadline - Date.now())));
+    let ready;
+    try {
+      ready = await page.evaluate(readiness, Math.max(1, Math.min(1500, deadline - Date.now())));
+    } catch (error) {
+      // CDP can briefly lose an execution context during the initial navigation.
+      // Retry only this documented class of transition, never a closed socket,
+      // a failed load, an IPC exception or an arbitrary timeout.
+      if (!/Execution context was destroyed|Cannot find context with specified id/i.test(error.message)) throw error;
+    }
     assertLive();
     if (ready === true) return;
     if (Date.now() >= deadline) break;

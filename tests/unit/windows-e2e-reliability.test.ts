@@ -30,6 +30,19 @@ describe('Windows editor readiness', () => {
     await waitForEditorReady({ evaluate: async () => ++calls >= 3 }, child, { timeoutMs: 500, intervalMs: 1 });
     expect(calls).toBe(3);
   });
+  it('allows a transient navigation context replacement, but checks liveness after evaluation', async () => {
+    let calls = 0;
+    const child = { exitCode: null as number | null, signalCode: null };
+    await waitForEditorReady({ evaluate: async () => {
+      if (++calls === 1) throw new Error('Execution context was destroyed');
+      return true;
+    } }, child, { timeoutMs: 500, intervalMs: 1 });
+    expect(calls).toBe(2);
+    await expect(waitForEditorReady({ evaluate: async () => {
+      child.exitCode = 1;
+      return true;
+    } }, child, { timeoutMs: 500, intervalMs: 1 })).rejects.toThrow(/exited/);
+  });
   it('fails early when Electron exits instead of treating a blank page as ready', async () => {
     const child = { exitCode: 1, signalCode: null };
     await expect(waitForEditorReady({ evaluate: async () => true }, child, { timeoutMs: 500, intervalMs: 1 })).rejects.toThrow(/exited/);
