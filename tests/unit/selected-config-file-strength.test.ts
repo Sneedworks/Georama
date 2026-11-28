@@ -14,6 +14,7 @@ vi.mock('node:child_process', async original => {
 import { SelectedFileError } from '../../electron/data/selected-file.ts';
 import * as selected from '../../electron/data/selected-file.ts';
 import * as text from '../../src/core/assets/asset-json.ts';
+import * as config from '../../electron/assets/config.ts';
 import { readSelectedConfigFile } from '../../electron/data/config-file.ts';
 
 const windows = process.platform === 'win32';
@@ -113,6 +114,7 @@ it('does not decode or parse before the selected-reader promise resolves', async
     return bytes;
   });
   const decoder = vi.spyOn(text, 'decodeAssetText');
+  const parser = vi.spyOn(config, 'parseConfig');
   const pending = readSelectedConfigFile(file);
   // Observe rejection immediately, even if the actual backend fails before ready.
   const outcome = pending.then(value => ({ value }), error => ({ error }));
@@ -122,10 +124,12 @@ it('does not decode or parse before the selected-reader promise resolves', async
     await tick();
     expect(reader).toHaveBeenCalledWith(file, 65536);
     expect(decoder).not.toHaveBeenCalled();
+    expect(parser).not.toHaveBeenCalled();
   } finally {
     release();
     await outcome;
   }
   expect(await pending).toEqual({});
   expect(decoder).toHaveBeenCalledTimes(1);
+  expect(parser).toHaveBeenCalledTimes(1);
 });
