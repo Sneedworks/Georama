@@ -27,3 +27,24 @@ jobs:
           test "$code" -ne 0
           grep -F 'win32: tests/unit/protocol.test.ts' /tmp/protocol-red.txt
           grep -E '1 failed.*2 passed' /tmp/protocol-red.txt
+
+  green:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '1f40a7ad5398211be1d8a8b18324eb689ce72ed1'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npx vitest run tests/unit/protocol.test.ts tests/unit/test-platform-suites.test.ts
+      - run: npm run build
+      - run: npm test
