@@ -26,3 +26,28 @@ jobs:
           cat /tmp/media-red.txt
           test "$code" -ne 0
           grep -F 'boundary-media-permission.mjs' /tmp/media-red.txt
+
+  green:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 'e61e2668d61f4f988a7decd9e2790ef345e30237'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npx vitest run tests/unit/boundary-windows.test.ts tests/unit/windows-e2e-reliability.test.ts tests/unit/boundary-media-permission.test.ts
+      - run: node --check tests/e2e/boundary.mjs
+      - run: npm run build
+      - if: runner.os == 'Linux'
+        run: npm test
+      - if: runner.os == 'Windows'
+        run: node tests/e2e/boundary.mjs
