@@ -23,7 +23,13 @@ function sorted(ids: ReadonlySet<number>): number[] {
 export class SymbolGroups {
   private readonly byMember = new Map<number, Group>();
 
-  private constructor(private readonly roster: ReadonlySet<number>, private readonly bus: CommandBus) {}
+  private readonly roster: ReadonlySet<number>;
+  private readonly bus: CommandBus;
+
+  private constructor(roster: ReadonlySet<number>, bus: CommandBus) {
+    this.roster = roster;
+    this.bus = bus;
+  }
 
   static create(ids: readonly number[], bus: CommandBus): Verdict<SymbolGroups> {
     if (!Array.isArray(ids)) return { ok: false, code: 'range' };
