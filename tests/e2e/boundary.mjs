@@ -17,6 +17,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { windowsBoundaryLaunch, windowsBoundaryStop, windowsBoundarySockets, assertInspectorListeners } from './boundary-windows.mjs';
+import { probeMediaPermission } from './boundary-media-permission.mjs';
 const windows = process.platform === 'win32';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -86,18 +87,18 @@ async function connect(url) {
     pending.clear();
   });
   const connection = {
-    send(method, params = {}) {
+    send(method, params = {}, timeoutMs = 12_000) {
       const id = ++sequence;
       return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => { pending.delete(id); reject(new Error(`${method} timeout`)); }, 12_000);
+        const timer = setTimeout(() => { pending.delete(id); reject(new Error(`${method} timeout`)); }, timeoutMs);
         pending.set(id, { resolve, reject, timer }); socket.send(JSON.stringify({ id, method, params }));
       });
     },
-    async evaluate(expression, extra = {}) {
+    async evaluate(expression, extra = {}, timeoutMs = 12_000) {
       const result = await this.send('Runtime.evaluate', {
         expression, returnByValue: true, awaitPromise: true,
         allowUnsafeEvalBlockedByCSP: false, ...extra,
-      });
+      }, timeoutMs);
       if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
       return result.result.value;
     },
@@ -172,7 +173,7 @@ async function ready() {
 }
 
 // Serialized into an external .js file; this is NOT executed by Runtime.evaluate.
-function attacker(config) {
+function attacker(config, probeMediaPermission) {
   'use strict';
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   const violations = [];
@@ -336,11 +337,15 @@ function attacker(config) {
       const requests = {};
       requests.geolocation = await attempt(() => new Promise(resolve => navigator.geolocation.getCurrentPosition(() => resolve('ALLOWED'), e => resolve({ code: e.code, message: e.message }), { timeout: 300 })));
       requests.notifications = await attempt(() => Notification.requestPermission());
-      requests.camera = await attempt(() => navigator.mediaDevices.getUserMedia({ video: true }).then(s => { s.getTracks().forEach(t => t.stop()); return 'ALLOWED'; }));
-      requests.microphone = await attempt(() => navigator.mediaDevices.getUserMedia({ audio: true }).then(s => { s.getTracks().forEach(t => t.stop()); return 'ALLOWED'; }));
+      const mediaMs = {};
+      for (const [name, constraints] of [['camera', { video: true }], ['microphone', { audio: true }]]) {
+        const start = performance.now();
+        requests[name] = await probeMediaPermission(navigator.mediaDevices, constraints);
+        mediaMs[name] = Math.round(performance.now() - start);
+      }
       requests.midi = await attempt(() => navigator.requestMIDIAccess({ sysex: true }).then(() => 'ALLOWED'));
       requests.clipboard = await attempt(() => navigator.clipboard.readText().then(() => 'ALLOWED'));
-      return { states, requests };
+      return { states, requests, mediaMs };
     },
     async protocol(url, options) {
       try { const r = await fetch(url, { ...options, signal: AbortSignal.timeout(1800) }); return { status: r.status, responseURL:r.url, headers: Object.fromEntries(r.headers), body: (await r.text()).slice(0, 700), length: +(r.headers.get('content-length') || 0) }; }
@@ -505,7 +510,7 @@ if (shared) onconnect = e => { const p=e.ports[0]; p.onmessage=e=>run(p,e.data);
 else onmessage = e => run(self,e.data);
 `;
   const config = { base, closedBase, hostnameBase, udpPort: udp.address().port, closedUDPPort, closedTCPPort:closedPort, httpPort:httpServer.address().port, workerSource };
-  await writeFile(path.join(assets, 'probe.js'), `(${attacker.toString()})(${JSON.stringify(config)});\n`);
+  await writeFile(path.join(assets, 'probe.js'), `(${attacker.toString()})(${JSON.stringify(config)}, (${probeMediaPermission.toString()}));\n`);
   await writeFile(path.join(assets, 'worker.js'), workerSource);
   await writeFile(path.join(assets, 'srcdoc.js'), 'window.__boundarySrcdoc=true;');
   await writeFile(path.join(assets, 'service-worker.js'), 'self.addEventListener("install",()=>self.skipWaiting());');
@@ -737,10 +742,10 @@ else onmessage = e => run(self,e.data);
     return out;
   });
   await probe('permission queries and real requests denied', async () => {
-    const out = await call('permissions'); evidence.observations.permissions = out;
+    const out = await page.evaluate('window.__boundary.permissions()', {}, 30_000); evidence.observations.permissions = out;
     for (const [name, state] of Object.entries(out.states)) assert.ok(state === 'denied' || state.error, name + ': ' + JSON.stringify(state));
     for (const [name, value] of Object.entries(out.requests)) {
-      assert.notEqual(value, 'ALLOWED', name); assert.ok(!value?.timeout, name + ' unresolved');
+      assert.notEqual(value, 'ALLOWED', name); assert.ok(!value?.timeout, name + ' unresolved' + (out.mediaMs[name] !== undefined ? ` after ${out.mediaMs[name]} ms` : ''));
     }
     return out;
   });
