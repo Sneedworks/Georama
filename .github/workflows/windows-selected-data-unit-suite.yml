@@ -1,0 +1,30 @@
+name: Portable selected-file contracts (fork only)
+on:
+  push:
+    branches: ['test/windows-selected-data-unit-suite-ci']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 'f7e2e1ebefe2a34e2b188b25b1a96fca25d09e19'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - if: runner.os == 'Windows'
+        run: node scripts/prepare-unit-tests.mjs
+      - run: npx vitest run tests/unit/selected-data-file-portable.test.ts tests/unit/test-platform-suites.test.ts tests/unit/windows-selected-bridge.test.ts
+      - run: npm test
