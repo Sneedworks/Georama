@@ -59,7 +59,10 @@ describe('bounded native Windows process bridge (portable mocks)', () => {
     child.stdout.emit('data', Buffer.from([0, 1, 255]));
     child.stdout.emit('data', Buffer.from([13, 0]));
     child.emit('close', 0);
-    expect(await work).toEqual({ bytes: new Uint8Array([0, 1, 255, 13, 0]) });
+    const result = await work;
+    expect(result).toEqual({ bytes: new Uint8Array([0, 1, 255, 13, 0]) });
+    expect(result.bytes?.byteOffset).toBe(0);
+    expect(result.bytes?.buffer.byteLength).toBe(5);
   });
 
   it.each(['PATH', 'TYPE', 'MISSING', 'LIMIT', 'IO'])('preserves only known path-free %s failure tokens', async (code) => {
@@ -110,6 +113,17 @@ describe('bounded native Windows process bridge (portable mocks)', () => {
     child.emit('error', Object.assign(new Error('missing helper'), { code: 'ENOENT' }));
     child.emit('close', -1);
     expect(await work).toEqual({ error: 'IO' });
+  });
+
+  it('rejects invalid direct-call paths before spawning', async () => {
+    for (const root of ['relative', '\\assets', 'C:assets', '\\\\server\\share']) {
+      expect(await readWindowsAsset(root, 'pack/tree.png', 8)).toEqual({ error: 'PATH' });
+    }
+    for (const relative of ['../tree.png', 'pack//tree.png', 'pack/tree.png:stream', '/tree.png']) {
+      expect(await readWindowsAsset('C:\\assets', relative, 8)).toEqual({ error: 'PATH' });
+    }
+    expect(await readWindowsAsset('C:\\assets', 'pack/tree.exe', 8)).toEqual({ error: 'EXTENSION' });
+    expect(spawn).not.toHaveBeenCalled();
   });
 
   it('rejects invalid caps without spawning a native executable', async () => {
