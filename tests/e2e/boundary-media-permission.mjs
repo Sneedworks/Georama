@@ -3,14 +3,20 @@
 export async function probeMediaPermission(mediaDevices, constraints, timeoutMs = 5000) {
   let timer;
   const result = Promise.resolve().then(async () => {
+    let stream;
     try {
-      const stream = await mediaDevices.getUserMedia(constraints);
-      // Even a late grant after the deadline must release all acquired tracks.
-      for (const track of stream.getTracks()) track.stop();
-      return 'ALLOWED';
+      stream = await mediaDevices.getUserMedia(constraints);
     } catch (error) {
       return { error: String(error?.name || '') + ': ' + String(error?.message || error) };
     }
+    // A grant is a failure even if cleanup throws; never disguise it as denial.
+    // Even a late grant after the deadline must attempt to release every track.
+    try {
+      for (const track of stream.getTracks()) {
+        try { track.stop(); } catch { /* continue releasing the other tracks */ }
+      }
+    } catch { /* access was granted regardless of track enumeration */ }
+    return 'ALLOWED';
   });
   try {
     return await Promise.race([

@@ -33,6 +33,14 @@ describe('bounded media permission probe', () => {
     expect(result).toBe('ALLOWED');
     for (const stop of stops) expect(stop).toHaveBeenCalledOnce();
   });
+  it('never disguises granted access as denial when track cleanup fails', async () => {
+    const stop = vi.fn();
+    const result = await probeMediaPermission({
+      getUserMedia: async () => ({ getTracks: () => [{ stop: () => { throw new Error('stop failed'); } }, { stop }] }),
+    }, { video: true });
+    expect(result).toBe('ALLOWED');
+    expect(stop).toHaveBeenCalledOnce();
+  });
   it('uses the same bounded probe after serialization into the external fixture', async () => {
     const fixtureProbe = Function('return (' + probeMediaPermission.toString() + ')')() as typeof probeMediaPermission;
     expect(await fixtureProbe({ getUserMedia: async () => { throw new Error('Permission denied'); } }, { audio: true }))
