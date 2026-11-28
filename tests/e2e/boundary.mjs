@@ -8,14 +8,16 @@
 import assert from 'node:assert/strict';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, readFile, writeFile, rm, mkdir, symlink, cp } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, rm, mkdir, symlink, cp, realpath } from 'node:fs/promises';
 import net from 'node:net';
 import http from 'node:http';
 import dgram from 'node:dgram';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { windowsBoundaryLaunch, windowsBoundaryStop, windowsBoundarySockets, assertInspectorListeners } from './boundary-windows.mjs';
+const windows = process.platform === 'win32';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
@@ -124,7 +126,9 @@ async function probe(name, action) {
     console.log(`${status === 'ACCEPTED' ? 'ACCEPTED-RISK' : 'FAIL'} ${name}: ${String(error.message).replace(/\s*\n\s*/g, ' ')}`);
   }
 }
-function launch(extra, profile, moreEnv = {}) {
+async function launch(extra, profile, moreEnv = {}) {
+  if (windows) return windowsBoundaryLaunch(root, appRoot, extra, profile,
+    { ...process.env, GEORAMA_E2E: '1', GEORAMA_DEVTOOLS: '0', ...moreEnv }, children);
   const logs = [];
   const item = spawn(process.execPath, [path.join(root, 'scripts/run-electron.mjs'), '.', `--user-data-dir=${profile}`, ...extra], {
     cwd: appRoot, detached: true,
@@ -134,7 +138,8 @@ function launch(extra, profile, moreEnv = {}) {
   for (const stream of [item.stdout, item.stderr]) stream.on('data', data => logs.push(String(data)));
   item.logs = logs; children.add(item); return item;
 }
-async function stop(item) {
+async function stop(item, graceful = false) {
+  if (windows) return windowsBoundaryStop(item, children, graceful);
   if (!item?.pid) return;
   const exited = new Promise(resolve => {
     if (item.exitCode !== null || item.signalCode !== null) resolve(); else item.once('exit', resolve);
@@ -145,7 +150,8 @@ async function stop(item) {
   try { await exited; } finally { clearTimeout(timer); signal(true, 'SIGKILL'); }
   children.delete(item);
 }
-async function ownedSockets(item) {
+async function ownedSockets(item, waitForRenderer = false) {
+  if (windows) return windowsBoundarySockets(item, waitForRenderer);
   const { stdout: processes } = await run('ps', ['-eo', 'pid=,ppid=,pgid=,args=']);
   const owned = processes.trim().split('\n').map(line => /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line)).filter(Boolean)
     .filter(match => Number(match[3]) === item.pid).map(match => ({ pid: Number(match[1]), ppid: Number(match[2]), args: match[4] }));
@@ -157,7 +163,7 @@ async function call(name, ...args) {
   return page.evaluate(`window.__boundary[${JSON.stringify(name)}](...${JSON.stringify(args)})`);
 }
 async function ready() {
-  const end = Date.now() + 8_000;
+  const end = Date.now() + (windows ? 30_000 : 8_000);
   while (Date.now() < end) {
     try { if (await page.evaluate('!!window.__boundary && document.readyState === "complete"')) return; } catch { /* new context */ }
     await delay(75);
@@ -399,9 +405,18 @@ function attacker(config) {
 async function cleanup() {
   cleanupPromise ??= (async () => {
     for (const c of connections) c.close();
-    await Promise.all([...children].map(stop));
-    for (const close of servers) await close();
-    if (temporaryDirectory) await rm(temporaryDirectory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    const errors = [];
+    for (const child of children) {
+      try { await stop(child); } catch (e) { errors.push(e); }
+    }
+    for (const close of servers) {
+      try { await close(); } catch (e) { errors.push(e); }
+    }
+    if (temporaryDirectory) {
+      try { await rm(temporaryDirectory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
+      catch (e) { errors.push(e); }
+    }
+    if (errors.length) throw new AggregateError(errors, errors.map(e => e.message).join('; '));
   })();
   return cleanupPromise;
 }
@@ -426,7 +441,30 @@ try {
   const sentinel = 'BOUNDARY_OUTSIDE_RENDERER_SENTINEL';
   const sentinelFile = path.join(temporaryDirectory, 'outside.txt');
   await writeFile(sentinelFile, sentinel);
-  await symlink(sentinelFile, path.join(rendererRoot, '__boundary-link'));
+  let linkUrl = '/__boundary-link';
+  if (windows) {
+    // Directory junctions do not require the Windows symbolic-link privilege.
+    const outside = path.join(temporaryDirectory, 'outside-directory');
+    await mkdir(outside);
+    await writeFile(path.join(outside, 'sentinel.txt'), sentinel);
+    await symlink(outside, path.join(rendererRoot, '__boundary-link'), 'junction');
+    linkUrl += '/sentinel.txt';
+    assert.equal(await readFile(path.join(rendererRoot, '__boundary-link','sentinel.txt'),'utf8'),sentinel,'junction positive control');
+  } else {
+    await symlink(sentinelFile, path.join(rendererRoot, '__boundary-link'));
+  }
+  async function aliasStatus(name) {
+    if (!windows) return 404;
+    // The installed UI is not an authority to access outside files. Case and
+    // trailing-dot aliases may resolve to the same trusted file on Windows.
+    try {
+      assert.equal(await realpath(path.join(rendererRoot,name)), await realpath(indexPath));
+      return 200;
+    } catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return 404;
+      throw error;
+    }
+  }
   await writeFile(path.join(rendererRoot, '__boundary-unicode-é.txt'), 'composed');
   await writeFile(path.join(rendererRoot, '__boundary-unicode-é.txt'), 'decomposed');
   const httpServer = http.createServer((req, res) => {
@@ -488,14 +526,15 @@ else onmessage = e => run(self,e.data);
       catch (error) { if (error.code !== 'ENOENT' || name === 'run-electron.mjs') throw error; }
     }
     const output=path.join(fixture,'observed.json'), marker=path.join(fixture,'INJECTION');
-    const fake=path.join(fixture,'fake-electron');
-    await writeFile(fake,`#!${process.execPath}\nconst fs=require('node:fs');fs.writeFileSync(${JSON.stringify(output)},JSON.stringify({argv:process.argv.slice(2),wayland:process.env.WAYLAND_DISPLAY,runtime:process.env.XDG_RUNTIME_DIR}));\n`,{mode:0o700});
+    const fake=path.join(fixture,windows?'fake-electron.cjs':'fake-electron');
+    const fixtureCode=`const fs=require('node:fs');fs.writeFileSync(${JSON.stringify(output)},JSON.stringify({argv:process.argv.slice(2),wayland:process.env.WAYLAND_DISPLAY,runtime:process.env.XDG_RUNTIME_DIR}));\n`;
+    await writeFile(fake,windows?fixtureCode:`#!${process.execPath}\n${fixtureCode}`,{mode:0o700});
     await writeFile(path.join(moduleDir,'package.json'),JSON.stringify({main:'index.cjs'}));
-    await writeFile(path.join(moduleDir,'index.cjs'),'module.exports='+JSON.stringify(fake)+';\n');
+    await writeFile(path.join(moduleDir,'index.cjs'),'module.exports='+JSON.stringify(windows?process.execPath:fake)+';\n');
     const argv=['.','literal space;$(touch '+marker+')','${HOME}','"quoted"'];
     const wayland='wayland-0;$(touch '+marker+')';
     const runtime=path.join(fixture,'runtime space;$(touch '+marker+')');
-    await run(process.execPath,[path.join(fixture,'run-electron.mjs'),...argv],{cwd:fixture,env:{...process.env,WAYLAND_DISPLAY:wayland,XDG_RUNTIME_DIR:runtime},timeout:5000});
+    await run(process.execPath,[path.join(fixture,'run-electron.mjs'),...(windows?[fake]:[]),...argv],{cwd:fixture,env:{...process.env,WAYLAND_DISPLAY:wayland,XDG_RUNTIME_DIR:runtime},timeout:5000});
     const observed=JSON.parse(await readFile(output,'utf8'));
     assert.deepEqual(observed,{argv,wayland,runtime});
     await assert.rejects(readFile(marker),{code:'ENOENT'});
@@ -503,12 +542,12 @@ else onmessage = e => run(self,e.data);
   });
   await probe('normal hidden launch has no network listeners', async () => {
     const profile = path.join(temporaryDirectory, 'normal'); await mkdir(profile);
-    const normal = launch([], profile);
+    const normal = await launch([], profile);
     await delay(1800);
     assert.equal(normal.exitCode, null, normal.logs.join(''));
-    const snapshot = await ownedSockets(normal);
+    const snapshot = await ownedSockets(normal, windows);
     evidence.normalSockets = snapshot;
-    assert.ok(snapshot.owned.some(p => p.args.includes('--type=renderer')), 'renderer running');
+    assert.ok(snapshot.owned.some(p => windows ? p.renderer : p.args.includes('--type=renderer')), 'renderer running');
     assert.deepEqual(snapshot.sockets, []);
     assert.ok(!normal.logs.join('').includes('DevTools listening'));
     await stop(normal);
@@ -522,7 +561,7 @@ else onmessage = e => run(self,e.data);
     const netlog = path.join(temporaryDirectory, `netlog-${name}.json`); netlogs.push(netlog);
     rendererPort = await freePort();
     do { mainPort = await freePort(); } while (mainPort === rendererPort);
-    child = launch([
+    child = await launch([
       `--remote-debugging-port=${rendererPort}`, '--remote-debugging-address=127.0.0.1',
       `--remote-allow-origins=http://127.0.0.1:${rendererPort}`, `--inspect=127.0.0.1:${mainPort}`,
       // A stand-in for "DNS answers 127.0.0.1": the app's own catch-all rule must still keep names unreachable.
@@ -536,8 +575,14 @@ else onmessage = e => run(self,e.data);
   }
   /** Detach every inspector client first: Node waits for them, and NetLog is only finalized on a clean exit. */
   async function stopApp(app) {
+    if (windows && app.child.exitCode === null && app.child.signalCode === null) {
+      // The rate-limit probe already requests app.exit and detaches; do not
+      // issue another quit in that case. All other debug launches must quit
+      // normally so Chromium finalizes NetLog.
+      await main.evaluate("setTimeout(() => __boundaryElectron.app.quit(), 150); true");
+    }
     for (const connection of connections.slice(app.firstConnection)) connection.close();
-    await stop(app.child);
+    await stop(app.child, windows);
   }
   async function pageTargets() {
     const response = await fetch(`http://127.0.0.1:${rendererPort}/json/list`, { signal: AbortSignal.timeout(2000) });
@@ -594,7 +639,8 @@ else onmessage = e => run(self,e.data);
   await probe('explicit inspectors bind only loopback; argv is literal', async () => {
     const snapshot = await ownedSockets(child); evidence.debugSockets = snapshot;
     assert.equal(snapshot.sockets.length, 2);
-    for (const line of snapshot.sockets) assert.match(line, /127\.0\.0\.1:/);
+    if (windows) assertInspectorListeners(snapshot.sockets, [rendererPort, mainPort]);
+    else for (const line of snapshot.sockets) assert.match(line, /127\.0\.0\.1:/);
     assert.ok(runtime.argv.includes(literal));
     await assert.rejects(readFile(path.join(temporaryDirectory, 'SHOULD_NOT_EXIST')), { code: 'ENOENT' });
     return snapshot;
@@ -738,9 +784,9 @@ else onmessage = e => run(self,e.data);
     ['/index.html',200], ['/',200], ['georama://app//index.html',200], ['/%2Findex.html',200], ['/%252Findex.html',400], ['/assets/../index.html',200], ['/%69ndex.html',200],
     ['/..%2fpackage.json',400], ['/%2e%2e/package.json',404], ['/assets%2f..%2findex.html',400], ['/%2e%2e%2fpackage.json',400], ['/%252e%252e%252fpackage.json',400],
     ['/%2e%2E%5cpackage.json',400], ['/%5cindex.html',400], ['/%00index.html',400], ['/%E0%A4%A',400],
-    ['/index.html.',404], ['/index.html/',200], ['/INDEX.HTML',404],
+    ['/index.html.',await aliasStatus('index.html.')], ['/index.html/',200], ['/INDEX.HTML',await aliasStatus('INDEX.HTML')],
     ['/__boundary-unicode-%C3%A9.txt',200], ['/__boundary-unicode-e%CC%81.txt',200],
-    ['/__boundary-link',403], ['georama://user@app/index.html',200], ['georama://app@other/index.html',null], ['georama://app.evil/index.html',null],
+    [linkUrl,403], ['georama://user@app/index.html',200], ['georama://app@other/index.html',null], ['georama://app.evil/index.html',null],
     ['georama://app:123/index.html',200], ['georama://APP/index.html',200],
   ];
   for (const [url, expected] of protocolCases) await probe('protocol ' + url, async () => {
@@ -794,7 +840,7 @@ else onmessage = e => run(self,e.data);
     assert.equal((await call('protocol','/index.html')).status,200);
     return {requests:out.length,ms:Date.now()-start};
   });
-  const fileURL = new URL('file://' + sentinelFile).href;
+  const fileURL = pathToFileURL(sentinelFile).href;
   const blobURL = await call('blobDocument');
   const destinations = [
     ['http',base+'/navigate'], ['https',base.replace('http:','https:')+'/navigate'], ['file',fileURL], ['chrome','chrome://version/'],
@@ -974,6 +1020,7 @@ else onmessage = e => run(self,e.data);
     }
     evidence.observations.netlog = summary;
     assert.ok(summary.files > 0 && summary.events > 0, 'NetLog files must exist and contain events');
+    if (windows) assert.equal(summary.files, netlogs.length, 'every Windows debug launch must finalize NetLog');
     assert.equal(summary.nonAppCompleted, 0, 'a non-app request completed: ' + JSON.stringify(summary));
     assert.equal(summary.tcpConnectAttempts, 0, 'a TCP connection was attempted: ' + JSON.stringify(summary));
     assert.equal(summary.resolverJobs, 0, 'a name was resolved: ' + JSON.stringify(summary));
@@ -986,7 +1033,7 @@ else onmessage = e => run(self,e.data);
 } finally {
   try { await cleanup(); } catch(error) { results.push({name:'cleanup',status:'FAIL',evidence:String(error)}); console.log('FAIL cleanup: '+error); }
   const counts = Object.fromEntries(['PASS', 'FAIL', 'ACCEPTED'].map(status => [status, results.filter(r => r.status === status).length]));
-  await writeFile(reportPath, JSON.stringify({ commit: observedCommit, counts, acceptedRisks: Object.fromEntries(ACCEPTED_RISKS), results, evidence }, null, 2) + '\n');
+  await writeFile(reportPath, JSON.stringify({ commit: observedCommit, platform: process.platform, filtered: Boolean(only), counts, acceptedRisks: Object.fromEntries(ACCEPTED_RISKS), results, evidence }, null, 2) + '\n');
   console.log('BOUNDARY ' + JSON.stringify(counts) + '; report=' + reportPath);
   for (const [name, risk] of ACCEPTED_RISKS) console.log(`ACCEPTED RISK ${name}: ${risk.reason} (owner: ${risk.owner})`);
   process.exitCode = results.length > 0 && counts.FAIL === 0 ? 0 : 1;
