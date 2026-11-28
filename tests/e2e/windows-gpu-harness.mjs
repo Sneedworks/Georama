@@ -6,6 +6,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { observeOwnedProcesses, remainingOwnedProcesses, snapshotWindowsProcesses, stopObservedProcesses } from './windows-process-tree.mjs';
+import { waitForEditorReady } from './windows-editor-ready.mjs';
 
 function hasExited(child) {
   return child.exitCode !== null || child.signalCode !== null;
@@ -75,6 +78,15 @@ export async function launchWindowsApp(root, freePort) {
   const temporaryDirectory = await mkdtemp(path.join(os.tmpdir(), 'georama-gpu-win-'));
   const connections = [];
   let child;
+  let rootIdentity;
+  let owned = [];
+  let stderr = '';
+  const observeTree = async () => {
+    const rows = await snapshotWindowsProcesses(temporaryDirectory);
+    if (!rootIdentity && !hasExited(child)) rootIdentity = rows.find(p => p.pid === child.pid && p.profile);
+    owned = observeOwnedProcesses(rows, rootIdentity, owned);
+    return remainingOwnedProcesses(rows, owned);
+  };
   try {
     child = spawn(binary, [
       '.',
@@ -85,9 +97,13 @@ export async function launchWindowsApp(root, freePort) {
     ], {
       cwd: root,
       env: { ...process.env, GEORAMA_E2E: '1', GEORAMA_DEVTOOLS: '0' },
-      stdio: ['ignore', 'inherit', 'inherit'],
+      stdio: ['ignore', 'inherit', 'pipe'],
       windowsHide: true,
       shell: false,
+    });
+    child.stderr.on('data', chunk => {
+      stderr = (stderr + String(chunk)).slice(-4096);
+      process.stderr.write(chunk);
     });
     // No --disable-gpu, software-renderer override or sandbox override.
     await new Promise((resolve, reject) => {
@@ -102,7 +118,9 @@ export async function launchWindowsApp(root, freePort) {
   let shutdownPromise;
   const shutdown = () => {
     shutdownPromise ??= (async () => {
+      const errors = [];
       try {
+        try { await observeTree(); } catch (error) { errors.push(error); }
         const connected = connections.length > 0;
         if (connected && !hasExited(child)) {
           try { await closeBrowser(rendererPort); }
@@ -135,11 +153,45 @@ export async function launchWindowsApp(root, freePort) {
           }
         }
         console.log(`CLEANUP Windows Electron exited (code=${child.exitCode}, signal=${child.signalCode})`);
-      } finally {
-        await rm(temporaryDirectory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      } catch (error) {
+        errors.push(error);
       }
+      try {
+        let remaining = await observeTree();
+        if (remaining.length) {
+          // Give GPU/utility children a chance to finish, even after the browser exits.
+          await delay(400);
+          remaining = await observeTree();
+        }
+        if (remaining.length) {
+          console.warn(`CLEANUP observed ${remaining.length} surviving Windows process(es); emergency termination`);
+          await stopObservedProcesses(remaining);
+          await delay(400);
+          remaining = await observeTree();
+        }
+        if (remaining.length) throw new Error(`Windows process observation still sees ${remaining.length} owned process(es)`);
+        // A second independent observation after the first empty result.
+        await delay(200);
+        if ((await observeTree()).length) throw new Error('Windows owned process reappeared during cleanup');
+        console.log(`CLEANUP Windows observed process identities gone (tracked=${owned.length})`);
+      } catch (error) { errors.push(error); }
+      try {
+        await rm(temporaryDirectory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      } catch (error) { errors.push(error); }
+      if (errors.length) throw new AggregateError(errors, `Windows cleanup failed: ${errors.map(e => e.message).join('; ')}`);
     })();
     return shutdownPromise;
   };
-  return { child, temporaryDirectory, connections, rendererPort, shutdown };
+  try {
+    await observeTree();
+    if (!rootIdentity) throw new Error('Windows Electron root identity was not observed');
+  } catch (error) {
+    try { await shutdown(); } catch (cleanupError) { throw new AggregateError([error, cleanupError], `${error.message}; ${cleanupError.message}`); }
+    throw error;
+  }
+  const waitForReady = async page => {
+    try { await waitForEditorReady(page, child); }
+    catch (error) { throw new Error(`${error.message}; Electron stderr tail: ${stderr}`); }
+  };
+  return { child, temporaryDirectory, connections, rendererPort, shutdown, waitForReady, observeTree };
 }

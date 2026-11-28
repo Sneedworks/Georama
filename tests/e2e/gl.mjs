@@ -212,6 +212,7 @@ async function main() {
     await shutdownAndExit(finalCode, null);
     return;
   }
+  if (app.waitForReady) await app.waitForReady(page);
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline && !await page.evaluate(`document.readyState === 'complete'`)) {
     if (cancelled) {

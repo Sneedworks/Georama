@@ -14,10 +14,17 @@ async function check(useConnection) {
       const target = await targetAt(app.rendererPort,
         entry => entry.type === 'page' && entry.url.startsWith('georama://app/'), app.child);
       const page = await connect(target.webSocketDebuggerUrl, app.connections);
+      await app.waitForReady(page);
       assert.deepEqual(await page.evaluate('Object.keys(window.georama)'), ['getAppInfo']);
       const info = await page.evaluate('window.georama.getAppInfo()');
       assert.equal(info.platform, 'win32');
       assert.equal(info.e2e, true);
+      assert.equal(await page.evaluate('Object.isFrozen(window.georama)'), true);
+      assert.equal(await page.evaluate('typeof require'), 'undefined');
+      assert.equal(await page.evaluate('typeof process'), 'undefined');
+      const live = await app.observeTree();
+      assert.ok(live.some(p => p.pid === app.child.pid), 'positive control: OS snapshot sees Electron root');
+      assert.ok(live.some(p => p.pid !== app.child.pid), 'positive control: OS snapshot sees Electron descendants');
     }
   } finally {
     const shutdown = app.shutdown();
@@ -25,10 +32,13 @@ async function check(useConnection) {
     await shutdown;
   }
   assert.ok(app.child.exitCode !== null || app.child.signalCode !== null, 'Electron root must exit');
+  assert.deepEqual(await app.observeTree(), [], 'no observed owned Windows process remains');
   await assert.rejects(stat(app.temporaryDirectory), { code: 'ENOENT' });
 }
 
-await check(true);
-console.log('PASS GPU-capable Windows launch, minimal preload, graceful shutdown and profile cleanup');
+for (let i = 1; i <= 3; i++) {
+  await check(true);
+  console.log(`PASS GPU-capable Windows launch ${i}/3, minimal preload and observed process/profile cleanup`);
+}
 await check(false);
-console.log('PASS Windows shutdown without debugger connection and profile cleanup');
+console.log('PASS Windows shutdown without debugger connection, observed process and profile cleanup');
