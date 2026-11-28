@@ -1,0 +1,35 @@
+name: Windows GPU harness feasibility (fork only)
+on:
+  push:
+    branches: ['test/windows-gpu-firstlight-ci']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-launch:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '66e558cb706cd3d6d34d06084a0b5cad1744b280'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: node --check tests/e2e/synthetic-firstlight.mjs
+      - run: node tests/e2e/windows-gpu-harness-smoke.mjs
+  linux-regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '66e558cb706cd3d6d34d06084a0b5cad1744b280'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx vitest run tests/unit/gl-runner-lifecycle.test.ts tests/unit/firstlight-layers.test.ts
+      - run: npm run build
