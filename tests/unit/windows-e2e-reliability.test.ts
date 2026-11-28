@@ -43,6 +43,30 @@ describe('Windows editor readiness', () => {
       return true;
     } }, child, { timeoutMs: 500, intervalMs: 1 })).rejects.toThrow(/exited/);
   });
+
+  it('recovers from a slow document probe within the overall deadline', async () => {
+    let calls = 0;
+    const child = { exitCode: null, signalCode: null };
+    await waitForEditorReady({ evaluate: async () => {
+      if (++calls === 1) throw new Error('Runtime.evaluate timed out');
+      return true;
+    } }, child, { timeoutMs: 500, intervalMs: 1 });
+    expect(calls).toBeGreaterThanOrEqual(3);
+  });
+
+  it('does not repeat a timed-out preload IPC request', async () => {
+    let ipc = 0;
+    const child = { exitCode: null, signalCode: null };
+    await expect(waitForEditorReady({ evaluate: async (expression) => {
+      if (expression.includes('await window.georama.getAppInfo()')) {
+        ipc++;
+        throw new Error('Runtime.evaluate timed out');
+      }
+      return true;
+    } }, child, { timeoutMs: 500, intervalMs: 1 })).rejects.toThrow(/preload IPC.*timed out/i);
+    expect(ipc).toBe(1);
+  });
+
   it('fails early when Electron exits instead of treating a blank page as ready', async () => {
     const child = { exitCode: 1, signalCode: null };
     await expect(waitForEditorReady({ evaluate: async () => true }, child, { timeoutMs: 500, intervalMs: 1 })).rejects.toThrow(/exited/);
