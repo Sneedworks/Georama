@@ -1,0 +1,29 @@
+name: Windows protocol unit coverage (fork only)
+on:
+  push:
+    branches: ['test/windows-protocol-unit-suite-ci']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  red:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '319aae16bdc1dfc542c58745355f94d17e8acb30'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Observe platform selection failure
+        shell: bash
+        run: |
+          set +e
+          npx vitest run tests/unit/test-platform-suites.test.ts > /tmp/protocol-red.txt 2>&1
+          code=$?
+          cat /tmp/protocol-red.txt
+          test "$code" -ne 0
+          grep -F 'win32: tests/unit/protocol.test.ts' /tmp/protocol-red.txt
+          grep -E '1 failed.*2 passed' /tmp/protocol-red.txt
