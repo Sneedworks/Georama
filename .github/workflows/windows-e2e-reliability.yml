@@ -1,0 +1,28 @@
+name: Windows E2E reliability (fork only)
+on:
+  push:
+    branches: ['test/windows-e2e-reliability-ci']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  red:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '4a3568384c02645e33e93cc949e1ce9501743624'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Record baseline regression failure
+        shell: bash
+        run: |
+          set +e
+          npx vitest run tests/unit/windows-e2e-reliability.test.ts > /tmp/reliability-red.txt 2>&1
+          code=$?
+          cat /tmp/reliability-red.txt
+          test "$code" -ne 0
+          grep -E 'windows-process-tree|windows-editor-ready' /tmp/reliability-red.txt
