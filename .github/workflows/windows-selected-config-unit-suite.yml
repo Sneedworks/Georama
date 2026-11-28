@@ -27,3 +27,26 @@ jobs:
           test "$code" -ne 0
           grep -F 'win32: tests/unit/selected-config-file.test.ts' /tmp/config-red.txt
           grep -E '1 failed.*2 passed' /tmp/config-red.txt
+
+  green:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '4091f5e17dd066e5a50bbce20654488b6f6e1526'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - if: runner.os == 'Windows'
+        run: node scripts/prepare-unit-tests.mjs
+      - run: npx vitest run tests/unit/selected-config-file.test.ts tests/unit/selected-config-file-strength.test.ts tests/unit/selected-config-errors-portable.test.ts tests/unit/test-platform-suites.test.ts
+      - run: npm test
