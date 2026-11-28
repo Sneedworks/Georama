@@ -184,7 +184,7 @@ export async function launchWindowsApp(root, freePort) {
   };
   try {
     await observeTree();
-    if (!rootIdentity) throw new Error('Windows Electron root identity was not observed');
+    if (!rootIdentity) throw new Error(`Windows Electron root identity was not observed (code=${child.exitCode}, signal=${child.signalCode}); Electron stderr tail: ${stderr}`);
   } catch (error) {
     try { await shutdown(); } catch (cleanupError) { throw new AggregateError([error, cleanupError], `${error.message}; ${cleanupError.message}`); }
     throw error;
