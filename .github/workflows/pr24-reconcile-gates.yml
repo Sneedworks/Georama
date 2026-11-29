@@ -1,0 +1,29 @@
+name: PR24 reconciliation gates (fork only)
+on:
+  push:
+    branches: ['test/pr24-reconcile-gates-20261129']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  red:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 'fdb853c3c48e7ab132822a8792248d1a442d9e33'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Verify missing physical asar path on upstream
+        shell: bash
+        run: |
+          set +e
+          npx vitest run tests/unit/windows-asset-packaged-path.test.ts -t 'archived app.asar' > /tmp/pr24-red.txt 2>&1
+          code=$?
+          cat /tmp/pr24-red.txt
+          test "$code" -ne 0
+          grep -F 'app.asar.unpacked' /tmp/pr24-red.txt
+          grep -E '1 failed' /tmp/pr24-red.txt
