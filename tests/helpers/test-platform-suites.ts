@@ -21,8 +21,6 @@ export const linuxOnlyUnitTests = Object.freeze([
   'tests/unit/launcher-display.test.ts',
   'tests/unit/map-asset-check-strength.test.ts',
   'tests/unit/map-asset-check.test.ts',
-  'tests/unit/selected-config-file-strength.test.ts',
-  'tests/unit/selected-config-file.test.ts',
   'tests/unit/selected-data-file-strength.test.ts',
   'tests/unit/selected-data-file.test.ts',
 ] as const);
