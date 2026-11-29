@@ -32,14 +32,14 @@ describe('Windows asset executable in a packaged Electron layout', () => {
     vi.mocked(spawn).mockReturnValue(child as unknown as ReturnType<typeof spawn>);
 
     const work = readWindowsAsset('C:\\assets', 'pack/leaf.png', 3);
+    child.stdout.emit('data', Buffer.from([0, 1, 255]));
+    child.emit('close', 0);
+    expect(await work).toEqual({ bytes: new Uint8Array([0, 1, 255]) });
     expect(spawn).toHaveBeenCalledExactlyOnceWith(
       path.join(helperDir, 'georama-win-asset-read.exe'),
       ['C:\\assets', 'pack/leaf.png', '3'],
       { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, shell: false },
     );
-    child.stdout.emit('data', Buffer.from([0, 1, 255]));
-    child.emit('close', 0);
-    expect(await work).toEqual({ bytes: new Uint8Array([0, 1, 255]) });
   });
 
   it('fails closed when the app.asar.unpacked executable is absent, with no path fallback', async () => {
