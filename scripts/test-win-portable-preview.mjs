@@ -64,6 +64,9 @@ try {
   const port = await freePort();
   const profile = path.join(fixture, 'electron-profile');
   await mkdir(profile);
+  const env = { ...process.env, GEORAMA_E2E: '1', GEORAMA_DEVTOOLS: '0' };
+  // Packaging smoke must not activate the optional upstream viewer test bridge.
+  for (const key of Object.keys(env)) if (key.startsWith('GEORAMA_VIEWER')) delete env[key];
   child = spawn(executable, [
     `--remote-debugging-port=${port}`,
     `--remote-allow-origins=http://127.0.0.1:${port}`,
@@ -72,7 +75,7 @@ try {
     '--disable-gpu',
   ], {
     cwd: hostileCwd,
-    env: { ...process.env, GEORAMA_E2E: '1', GEORAMA_DEVTOOLS: '0' },
+    env,
     stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true,
   });
   let stderr = '';
@@ -111,11 +114,15 @@ try {
   assert.equal(ready, true, 'packaged renderer/preload did not become ready');
   assert.equal(await page.evaluate('document.title'), "Ge'orama");
   assert.deepEqual(await page.evaluate('Object.keys(window.georama)'), ['getAppInfo']);
+  assert.deepEqual(await page.evaluate('Object.keys(window.georamaViewer).sort()'), ['openMap', 'savePng']);
+  assert.equal(await page.evaluate('Object.isFrozen(window.georamaViewer)'), true);
+  assert.equal(await page.evaluate('typeof window.georamaTest'), 'undefined');
+  assert.equal(await page.evaluate("document.querySelector('canvas[aria-label=\"Map view\"]') !== null"), true);
   const info = await page.evaluate('window.georama.getAppInfo()');
   assert.equal(info.platform, 'win32');
   assert.equal(info.e2e, true);
   assert.equal(await page.evaluate('typeof require'), 'undefined');
-  console.log('PASS unsigned developer-preview package: real helpers, traversal refusal, hidden Electron/preload startup');
+  console.log('PASS unsigned developer-preview package: real helpers, traversal refusal, hidden viewer/preload startup');
 } finally {
   if (page) {
     try { await page.send('Browser.close', {}, 1500); } catch { /* already closed */ }
@@ -130,10 +137,17 @@ try {
       ]);
     }
     if (!exited && child.pid) {
-      spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+      const killed = spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
         stdio: 'ignore', windowsHide: true, timeout: 5000,
       });
+      if (killed.error) throw killed.error;
+      exited = child.exitCode !== null || child.signalCode !== null || await Promise.race([
+        new Promise((resolve) => child.once('exit', () => resolve(true))),
+        delay(5000).then(() => false),
+      ]);
     }
+    assert.ok(exited, 'packaged Electron root process did not exit');
+    console.log('Packaged Electron exit: ' + JSON.stringify({ code: child.exitCode, signal: child.signalCode }));
   }
   await rm(fixture, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }

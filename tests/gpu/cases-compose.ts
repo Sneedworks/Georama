@@ -1,6 +1,6 @@
 import { isLand, thresholdFromWaterLevel } from '../../src/renderer/render/compose/classify.ts';
 import { createCompositor } from '../../src/renderer/render/compose/compositor.ts';
-import { fitView, oneToOne, zoomAt, type ViewState } from '../../src/renderer/render/view/viewport.ts';
+import { fitView, oneToOne, panBy, zoomAt, type ViewState } from '../../src/renderer/render/view/viewport.ts';
 import { createGlContext } from '../../src/renderer/render/gl/context.ts';
 import { createFramebuffer, readTexels } from '../../src/renderer/render/gl/fbo.ts';
 import { createTexture2D } from '../../src/renderer/render/gl/texture.ts';
@@ -233,6 +233,19 @@ async function composeZoomExact(): Promise<void> {
   assertSceneExact(back, scene, 'compose zoom');
 }
 
+async function composePanExact(): Promise<void> {
+  const one = oneToOne(8, 6, 8, 6);
+  if (one.ok !== true) throw new Error('1:1 precondition');
+  const panned = panBy(one.view, 3, -2);
+  if (panned.ok !== true) throw new Error('pan precondition');
+  assertEqual(panned.view.scale, one.view.scale, 'pan keeps scale');
+  assertEqual(panned.view.tx, one.view.tx + 3, 'pan tx');
+  assertEqual(panned.view.ty, one.view.ty - 2, 'pan ty');
+  const scene = patternScene(8, 6, 8, 6, panned.view);
+  const back = await renderScene(scene);
+  assertSceneExact(back, scene, 'compose pan');
+}
+
 async function composeOffMapTransparent(): Promise<void> {
   const one = oneToOne(4, 3, 8, 6);
   if (one.ok !== true) throw new Error('1:1 precondition');
@@ -296,6 +309,7 @@ export const composeCases: readonly GpuCase[] = [
   { name: 'compose: threshold boundary T-1 water, T land', run: composeThresholdBoundary },
   { name: 'compose: 1:1 window with offset exact', run: composeOneToOneWindow },
   { name: 'compose: zoomAt keeps exact correspondence', run: composeZoomExact },
+  { name: 'compose: panBy keeps exact correspondence', run: composePanExact },
   { name: 'compose: off-map pixels transparent', run: composeOffMapTransparent },
   { name: 'compose: invalid input throws GlError', run: composeInvalidThrows },
 ];
