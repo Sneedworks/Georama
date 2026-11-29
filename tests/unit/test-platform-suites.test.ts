@@ -37,6 +37,8 @@ describe('unit test platform selection', () => {
       for (const shared of [
         'tests/unit/protocol.test.ts',
         'tests/unit/selected-data-file-portable.test.ts',
+        'tests/unit/selected-config-file.test.ts',
+        'tests/unit/selected-config-file-strength.test.ts',
         'tests/unit/ipc-sender.test.ts',
         'tests/unit/windows-asset-bridge.test.ts',
         'tests/unit/native-path.test.ts',

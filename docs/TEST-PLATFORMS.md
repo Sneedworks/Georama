@@ -73,8 +73,6 @@ the host-aware policy does not implement or claim Windows PCK support.
 | `launcher-display.test.ts` | Windows | Linux XDG/Wayland socket discovery and signal wiring |
 | `map-asset-check-strength.test.ts` | Windows | Linux selected-file/asset backend and XDG configuration |
 | `map-asset-check.test.ts` | Windows | Linux asset-check integration through selected file and PCK backends |
-| `selected-config-file-strength.test.ts` | Windows | POSIX selected-file close/path semantics; pure parsing extracted |
-| `selected-config-file.test.ts` | Windows | POSIX `O_NOFOLLOW`, FIFO and symlink-selected JSON descriptors |
 | `selected-data-file-strength.test.ts` | Windows | POSIX `O_NOFOLLOW` and selected-map close semantics |
 | `selected-data-file.test.ts` | Windows | Remaining POSIX `O_NOFOLLOW`, FIFO, descriptor faults and exact allocation contracts; public API cases extracted |
 | `windows-asset-races.test.ts` | Linux | Win32 HANDLE and NTFS junction/reparse race behavior |
@@ -139,5 +137,15 @@ Linux; the existing Linux descriptor injection, sparse hard-cap, FIFO, exact
 backing-buffer and snapshot/close tests remain host-specific. Windows returned
 views may use pooled Buffer backing storage, so independent visible regions,
 not exact underlying ArrayBuffer size, are the cross-host contract. The
-remaining selected-config and asset reader suites are candidates for further
-coverage.
+remaining asset reader suites are candidates for further coverage.
+
+Both `selected-config-file.test.ts` and `selected-config-file-strength.test.ts`
+now run on both native hosts through their actual selected-data backends.
+Windows uses canonical temporary paths, literal drive-qualified config values,
+and a verified ancestor-junction rejection in place of a file symlink. Linux
+retains its original opaque punctuation and file-symlink cases. The two
+POSIX descriptor-close tests and one FIFO test are individually Linux-only;
+shared composition tests verify decoding waits for the reader promise,
+including a real backend read. Windows `PATH` rather than `EXTENSION` is
+expected for noncanonical trailing separators/spaces. No production policy
+or reader code changes.
