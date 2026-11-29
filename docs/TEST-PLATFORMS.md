@@ -76,7 +76,7 @@ the host-aware policy does not implement or claim Windows PCK support.
 | `selected-config-file-strength.test.ts` | Windows | POSIX selected-file close/path semantics; pure parsing extracted |
 | `selected-config-file.test.ts` | Windows | POSIX `O_NOFOLLOW`, FIFO and symlink-selected JSON descriptors |
 | `selected-data-file-strength.test.ts` | Windows | POSIX `O_NOFOLLOW` and selected-map close semantics |
-| `selected-data-file.test.ts` | Windows | POSIX `O_NOFOLLOW`, FIFO and symlink-selected map descriptors |
+| `selected-data-file.test.ts` | Windows | Remaining POSIX `O_NOFOLLOW`, FIFO, descriptor faults and exact allocation contracts; public API cases extracted |
 | `windows-asset-races.test.ts` | Linux | Win32 HANDLE and NTFS junction/reparse race behavior |
 | `windows-asset-reader.test.ts` | Linux | Compiled Windows reader, HANDLE, reparse and Win32 paths |
 | `windows-selected-files.test.ts` | Linux | Compiled Windows selected-file reader and held HANDLE policy |
@@ -130,6 +130,14 @@ containment fixtures, with filesystem-read positive controls; Linux retains
 its original file symlinks. The case/trailing-dot aliases use the host's
 actual canonical resolution and must return the exact trusted bytes or a
 path-free 404. Only its two FIFO tests are Linux-only individual skips.
-No production protocol behavior is changed. The selected asset file readers
-remain candidates for further coverage, where Linux descriptor opens and
-native Windows handles differ.
+No production protocol behavior is changed. The shared `selected-data-file-portable.test.ts` exercises public selected-file
+admission, typed errors, literal path forms, caps, actual byte reads and result
+independence through both real host backends. Windows uses the configured
+compiled helper; a missing executable fails setup. The pre-I/O cases observe
+both Node file opens and helper spawn. Two Windows-only lexical cases skip on
+Linux; the existing Linux descriptor injection, sparse hard-cap, FIFO, exact
+backing-buffer and snapshot/close tests remain host-specific. Windows returned
+views may use pooled Buffer backing storage, so independent visible regions,
+not exact underlying ArrayBuffer size, are the cross-host contract. The
+remaining selected-config and asset reader suites are candidates for further
+coverage.
