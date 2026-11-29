@@ -48,7 +48,7 @@ function validateWindowsAssetPath(root: string, relative: string): WindowsReadEr
 
 /**
  * Bind the helper to the application installation root, never to process.cwd().
- * Call once from trusted Electron main startup, before registering asset IPC.
+ * Call once from trusted Electron main startup, before registering IPC.
  * Tests may supply their own checkout root, also independently of cwd.
  * For app.asar, resolve only the physical sibling directory app.asar.unpacked
  * outside the archive; this does not check for reparse points.

@@ -39,6 +39,20 @@ describe('planRasterUpload valid plans', () => {
     expect(plan.chunks[7].rows).toBe(2);
   });
 
+  it('floors rows per chunk when the budget is not a whole number of rows: 445 bytes on a 37-wide raster plans 3 rows', () => {
+    const plan = planRasterUpload(makeRaster(37, 23), 445);
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+    for (const chunk of plan.chunks) expect(chunk.rows * 37 * 4).toBeLessThanOrEqual(445);
+    expect(plan.chunks.length).toBe(8);
+    for (let i = 0; i < 7; i++) {
+      expect(plan.chunks[i].y0).toBe(i * 3);
+      expect(plan.chunks[i].rows).toBe(3);
+    }
+    expect(plan.chunks[7].y0).toBe(21);
+    expect(plan.chunks[7].rows).toBe(2);
+  });
+
   it('covers [0, height) contiguously in order for several shapes', () => {
     expectFullCoverage(1, 1, undefined);
     expectFullCoverage(5, 7, 5 * 4);
@@ -97,8 +111,18 @@ describe('planRasterUpload invalid inputs return verdicts', () => {
     expect(planRasterUpload(raster)).toMatchObject({ ok: false, code: 'LIMIT' });
   });
 
+  it('class c: an integer above the safe range is a width LIMIT, not a shape error', () => {
+    const raster = { width: 2 ** 53, height: 2, format: 'RGBA8', data: new Uint8Array(4 * 2) };
+    expect(planRasterUpload(raster)).toMatchObject({ ok: false, code: 'LIMIT' });
+  });
+
   it('class d: a non-safe-integer height returns LIMIT', () => {
     const raster = { ...makeRaster(4, 2), height: 1.5 };
+    expect(planRasterUpload(raster)).toMatchObject({ ok: false, code: 'LIMIT' });
+  });
+
+  it('class d: an integer above the safe range is a height LIMIT, not a shape error', () => {
+    const raster = { width: 2, height: 2 ** 53, format: 'RGBA8', data: new Uint8Array(4 * 2) };
     expect(planRasterUpload(raster)).toMatchObject({ ok: false, code: 'LIMIT' });
   });
 
@@ -117,12 +141,21 @@ describe('planRasterUpload invalid inputs return verdicts', () => {
     expect(planRasterUpload(raster)).toMatchObject({ ok: false, code: 'UPLOAD' });
   });
 
+  it('class f: data longer than width * height * 4 returns UPLOAD', () => {
+    const raster = { ...makeRaster(2, 2), data: new Uint8Array(2 * 2 * 4 + 1) };
+    expect(planRasterUpload(raster)).toMatchObject({ ok: false, code: 'UPLOAD' });
+  });
+
   it('class g: maxChunkBytes below one row returns LIMIT', () => {
     expect(planRasterUpload(makeRaster(2, 2), 4)).toMatchObject({ ok: false, code: 'LIMIT' });
   });
 
   it('class g: a non-safe-integer maxChunkBytes returns LIMIT', () => {
     expect(planRasterUpload(makeRaster(4, 4), NaN)).toMatchObject({ ok: false, code: 'LIMIT' });
+  });
+
+  it('class g: an integer above the safe range is a maxChunkBytes LIMIT', () => {
+    expect(planRasterUpload(makeRaster(4, 4), 2 ** 53)).toMatchObject({ ok: false, code: 'LIMIT' });
   });
 });
 

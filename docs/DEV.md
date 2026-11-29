@@ -56,6 +56,7 @@ Run on Windows (Node 22, after npm ci):
 
 ~~~powershell
 node scripts/build-win-asset-helper.mjs
+node scripts/build-win-selected-helper.mjs
 npm run build
 npx vitest run tests/unit/msvc-environment.test.ts tests/unit/windows-asset-bridge.test.ts tests/unit/windows-asset-config.test.ts tests/unit/windows-asset-packaged-path.test.ts tests/unit/windows-asset-reader.test.ts tests/unit/windows-asset-races.test.ts tests/unit/windows-selected-files.test.ts tests/unit/native-path.test.ts
 ~~~
