@@ -67,14 +67,18 @@ as authenticated production distribution.
 The hosted Windows acceptance workflow tests both the newly staged folder and
 a freshly extracted ZIP: it verifies hashes, launches the hidden packaged
 Electron window from an unrelated working directory, checks its trusted preload
-API, and executes both **physically packaged** native helpers against synthetic
+API (including the separate existing viewer bridge and absence of the optional
+viewer test bridge), and executes both **physically packaged** native helpers against synthetic
 files, including a traversal refusal. This is an unsigned developer-preview
-smoke test, **not a release gate** or proof of helper authenticity. The
+smoke test, **not a release gate** or proof of helper authenticity. The startup
+smoke disables GPU acceleration and checks the viewer shell, not map rendering.
+It observes root Electron exit and removes the fixture profile; it does not
+prove complete Windows descendant-process containment. The
 `BUSY` (four occupied native asset slots) and `TIMEOUT` (60 s deadline)
 result codes are inherited from #24's bounded bridge and tested there. Four
 children that never close can leave all direct reads at `BUSY` until restart.
 No new asset IPC is enabled here; an actual packaged renderer-to-helper asset
-read remains gated on #27 and the maintainer's explicit authorization.
+read requires a separate proposal and the maintainer's explicit authorization.
 
 Authenticode signing, trusted update delivery, installer ownership/ACL policy,
 and full adversarial packaged-app review remain mandatory before release.

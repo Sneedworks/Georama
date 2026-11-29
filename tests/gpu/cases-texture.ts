@@ -2,6 +2,9 @@ import type { FormatName } from '../../src/renderer/render/gl/caps.ts';
 import { createGlContext } from '../../src/renderer/render/gl/context.ts';
 import { createFramebuffer, readTexels } from '../../src/renderer/render/gl/fbo.ts';
 import { createTexture2D, uploadRegion, type GlTexture } from '../../src/renderer/render/gl/texture.ts';
+import { renderTile } from '../../src/renderer/render/tile/program.ts';
+import { tileRgba8, type TileParams } from '../../src/core/texture/tiling.ts';
+import { VECTOR_OUT, VECTOR_SETS, VECTOR_TEXTURE } from './tiling-vectors.ts';
 import { assertEqual, assertThrowsGl, assertTrue, freshCanvas, type GpuCase } from './index.ts';
 
 const W = 5;
@@ -86,7 +89,48 @@ const EXPECTED_BYTES: Readonly<Record<FormatName, number>> = {
   RGBA8UI: 4,
 };
 
-async function textureCreateAndUpload(): Promise<void> {
+// Card 1.4: the GL state renderTile must leave as it found it. Reads only; unit 0 is read by switching to it and back.
+function glState(gl: WebGL2RenderingContext): Record<string, unknown> {
+  const activeUnit = gl.getParameter(gl.ACTIVE_TEXTURE);
+  gl.activeTexture(gl.TEXTURE0);
+  const unit0 = gl.getParameter(gl.TEXTURE_BINDING_2D);
+  gl.activeTexture(activeUnit);
+  return {
+    activeUnit,
+    unit0,
+    activeBinding: gl.getParameter(gl.TEXTURE_BINDING_2D),
+    viewport: Array.from(gl.getParameter(gl.VIEWPORT) as Int32Array).join(','),
+    blend: gl.isEnabled(gl.BLEND),
+    depthTest: gl.isEnabled(gl.DEPTH_TEST),
+    scissorTest: gl.isEnabled(gl.SCISSOR_TEST),
+    dither: gl.isEnabled(gl.DITHER),
+    program: gl.getParameter(gl.CURRENT_PROGRAM),
+    drawFramebuffer: gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING),
+    readFramebuffer: gl.getParameter(gl.READ_FRAMEBUFFER_BINDING),
+    readBuffer: gl.getParameter(gl.READ_BUFFER),
+  };
+}
+
+// Card 1.4: GPU tile rule against the CPU reference for one texture and one parameter set. Returns mismatched bytes.
+function countTileMismatches(
+  gl: WebGL2RenderingContext,
+  tw: number,
+  th: number,
+  rgba: Uint8Array,
+  outW: number,
+  outH: number,
+  params: TileParams,
+): number {
+  const got = renderTile(gl, rgba, tw, th, outW, outH, params);
+  const want = tileRgba8(rgba, tw, th, outW, outH, params);
+  let mismatch = 0;
+  for (let i = 0; i < want.length; i++) {
+    if (got[i] !== want[i]) mismatch++;
+  }
+  return mismatch;
+}
+
+async function textureCreateAndUpload(): Promise<{ detail: string }> {
   const canvas = freshCanvas();
   const context = createGlContext(canvas);
   try {
@@ -217,7 +261,20 @@ async function textureCreateAndUpload(): Promise<void> {
     } finally {
       tex.dispose();
     }
+    // Card 1.4: the GPU tile rule equals the CPU reference byte for byte, for every vector set.
+    const stateBefore = glState(gl);
+    let tileMismatches = 0;
+    for (const set of VECTOR_SETS) {
+      const mismatch = countTileMismatches(gl, VECTOR_TEXTURE.tw, VECTOR_TEXTURE.th, VECTOR_TEXTURE.rgba, VECTOR_OUT.outW, VECTOR_OUT.outH, set.params);
+      tileMismatches += mismatch;
+      assertEqual(mismatch, 0, `tile ${set.name}: GPU bytes differ from the CPU reference`);
+    }
+    const stateAfter = glState(gl);
+    for (const key of Object.keys(stateBefore)) {
+      assertTrue(Object.is(stateAfter[key], stateBefore[key]), `renderTile changed GL state: ${key}`);
+    }
     assertEqual(gl.getError(), gl.NO_ERROR, 'texture case clean end');
+    return { detail: `tile rule: ${VECTOR_SETS.length} sets, ${tileMismatches} mismatched bytes; GL state unchanged` };
   } finally {
     context.dispose();
   }
@@ -228,3 +285,38 @@ export const textureCases: readonly GpuCase[] = [
 ];
 
 export type { GlTexture };
+
+// Card 1.4 env-gated texture phase: the owner's PNGs arrive as base64 RGBA8, row 0 first. Each texture meets the six
+// vector sets at a fixed 64 x 48 output (a labelled test size, not a product value). Counts only.
+export interface RealTextureInput {
+  readonly width: number;
+  readonly height: number;
+  readonly rgba: string;
+}
+
+const REAL_OUT_W = 64;
+const REAL_OUT_H = 48;
+
+export function runRealTextures(input: { readonly textures: readonly RealTextureInput[] }): {
+  textures: number;
+  comparisons: number;
+  mismatches: number;
+} {
+  const canvas = freshCanvas();
+  const context = createGlContext(canvas);
+  try {
+    let comparisons = 0;
+    let mismatches = 0;
+    for (const texture of input.textures) {
+      const rgba = Uint8Array.from(atob(texture.rgba), (c) => c.charCodeAt(0));
+      for (const set of VECTOR_SETS) {
+        mismatches += countTileMismatches(context.gl, texture.width, texture.height, rgba, REAL_OUT_W, REAL_OUT_H, set.params);
+        comparisons += 1;
+      }
+    }
+    assertEqual(context.gl.getError(), context.gl.NO_ERROR, 'real textures clean');
+    return { textures: input.textures.length, comparisons, mismatches };
+  } finally {
+    context.dispose();
+  }
+}

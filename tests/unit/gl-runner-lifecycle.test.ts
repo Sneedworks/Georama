@@ -20,13 +20,13 @@ function shutdownCalls(output: string): number {
 }
 
 describe('gl runner lifecycle', () => {
-  it('successful control exits 0 with all twenty cases', async () => {
+  it('successful control exits 0 with all twenty-four cases', async () => {
     const handle = await launch({}, 8000);
     const exit = await handle.waitExit(WATCHDOG_MS);
     const out = handle.output();
     expect(exit.code).toBe(0);
-    expect(out).toMatch(/GPU CASES 20 passed, 0 failed/);
-    expect(out.match(/PASS /g)?.length).toBe(20);
+    expect(out).toMatch(/GPU CASES 24 passed, 0 failed/);
+    expect(out.match(/PASS /g)?.length).toBe(24);
   }, 30000);
 
   it('overall timeout before launch never launches and keeps exit 1', async () => {
@@ -76,7 +76,7 @@ describe('gl runner lifecycle', () => {
     const out = handle.output();
     expect(exit.code).toBe(1);
     expect(shutdownCalls(out)).toBe(1);
-    expect(out).not.toMatch(/GPU CASES 20 passed, 0 failed/);
+    expect(out).not.toMatch(/GPU CASES 24 passed, 0 failed/);
   }, 30000);
 
   it('bundle failure exits 1 without launching', async () => {
