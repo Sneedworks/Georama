@@ -72,43 +72,6 @@ describe('selected-data-file setup', () => {
 });
 
 describe('caps, coercion and order', () => {
-  it.each([-1, 0.5, NaN, Infinity, '8', null, undefined, {}, [], true, 536870913])(
-    'rejects malformed or raised cap %j before I/O',
-    async (cap) => {
-      const open = vi.spyOn(fs, 'open');
-      await fails(readSelectedDataFile('/unused.json', cap as number), 'LIMIT');
-      expect(open).not.toHaveBeenCalled();
-    },
-  );
-  it('rejects Number-object, Symbol and throwing caps without coercion', async () => {
-    const open = vi.spyOn(fs, 'open');
-    await fails(readSelectedDataFile('/unused.json', new Number(8) as unknown as number), 'LIMIT');
-    await fails(readSelectedDataFile('/unused.json', Symbol('8') as unknown as number), 'LIMIT');
-    const evil = { valueOf() { throw new Error('evil-value'); }, toString() { throw new Error('evil-str'); } };
-    await fails(readSelectedDataFile('/unused.json', evil as unknown as number), 'LIMIT');
-    expect(open).not.toHaveBeenCalled();
-  });
-  it('checks cap before bad filename, extension and missing source', async () => {
-    const open = vi.spyOn(fs, 'open');
-    await fails(readSelectedDataFile('/bad\0.json', -1), 'LIMIT');
-    await fails(readSelectedDataFile(42 as unknown as string, -1), 'LIMIT');
-    await fails(readSelectedDataFile('/unused.gdc', 536870913), 'LIMIT');
-    await fails(readSelectedDataFile('/definitely-missing-sel-12345.json', 536870913), 'LIMIT');
-    expect(open).not.toHaveBeenCalled();
-  });
-  it('admits the hard cap on tiny and empty files without huge allocation', async () => {
-    const base = await mkroot();
-    const tiny = path.join(base, 'tiny.json');
-    await fs.writeFile(tiny, 'hi');
-    expect((await readSelectedDataFile(tiny, 536870912)).length).toBe(2);
-    const empty = path.join(base, 'empty.json');
-    await fs.writeFile(empty, '');
-    expect((await readSelectedDataFile(empty, 536870912)).length).toBe(0);
-    expect((await readSelectedDataFile(empty, 0)).length).toBe(0);
-    await fails(readSelectedDataFile(tiny, 1), 'LIMIT');
-    expect((await readSelectedDataFile(tiny, 2)).length).toBe(2);
-    expect((await readSelectedDataFile(tiny, 3)).length).toBe(2);
-  });
   it('refuses sparse over-cap without allocating', async () => {
     const base = await mkroot();
     const big = path.join(base, 'big.json');
@@ -123,46 +86,6 @@ describe('caps, coercion and order', () => {
 });
 
 describe('path, suffix and zero I/O', () => {
-  it.each([null, undefined, 42, {}, [], true])('rejects wrong-typed filename %j before I/O', async (v) => {
-    const open = vi.spyOn(fs, 'open');
-    await fails(readSelectedDataFile(v as unknown as string, 1024), 'PATH');
-    expect(open).not.toHaveBeenCalled();
-  });
-  it('rejects String-object, Symbol and throwing filenames without coercion', async () => {
-    const open = vi.spyOn(fs, 'open');
-    await fails(readSelectedDataFile(new String('/a.json') as unknown as string, 1024), 'PATH');
-    await fails(readSelectedDataFile(Symbol('x') as unknown as string, 1024), 'PATH');
-    const evil = { toString() { throw new Error('evil'); }, valueOf() { throw new Error('evil'); } };
-    await fails(readSelectedDataFile(evil as unknown as string, 1024), 'PATH');
-    expect(open).not.toHaveBeenCalled();
-  });
-  it.each([
-    '',
-    'relative.json',
-    '/a/../b.json',
-    '/a//b.json',
-    '/a/./b.json',
-    '/bad\x00.json',
-    '/bad\n.json',
-    '/bad\x7f.json',
-    '/bad\x9f.json',
-  ])('refuses hostile path %j without I/O', async (v) => {
-    const open = vi.spyOn(fs, 'open');
-    await fails(readSelectedDataFile(v, 1024), 'PATH');
-    expect(open).not.toHaveBeenCalled();
-  });
-  it('refuses unpaired surrogates but allows paired astral', async () => {
-    const open = vi.spyOn(fs, 'open');
-    const lone1 = '/a' + String.fromCharCode(0xd800) + '.json';
-    const lone2 = '/a' + String.fromCharCode(0xdc00) + '.json';
-    await fails(readSelectedDataFile(lone1, 1024), 'PATH');
-    await fails(readSelectedDataFile(lone2, 1024), 'PATH');
-    expect(open).not.toHaveBeenCalled();
-    const base = await mkroot();
-    const paired = path.join(base, 'caf\u00e9 \ud83d\ude00.json');
-    await fs.writeFile(paired, 'ok');
-    expect(new TextDecoder().decode(await readSelectedDataFile(paired, 16))).toBe('ok');
-  });
   it('allows literal punctuation, space, percent, backslash, colon and hidden dirs', async () => {
     const base = await mkroot();
     for (const name of ['sp ace.json', '%2e%2e.json', 'back\\slash.json', 'colon:name.json', '.hidden.json']) {
@@ -175,29 +98,6 @@ describe('path, suffix and zero I/O', () => {
     const hf = path.join(hiddenDir, 'leaf.json');
     await fs.writeFile(hf, 'h');
     expect(new TextDecoder().decode(await readSelectedDataFile(hf, 16))).toBe('h');
-  });
-  it.each(['a', 'leaf.PNG', 'code.gdc', 'image.png.gdc', 'x.shader', 'x.js', 'x.png', 'x.JSON', 'x.json.bak', 'x.wonderdraft_map.bak', 'x.json?y', 'x.json/', '/trailing.json/'])(
-    'denies unsupported suffix %j before I/O',
-    async (v) => {
-      const open = vi.spyOn(fs, 'open');
-      await fails(readSelectedDataFile('/unused-' + v, 1024), 'EXTENSION');
-      expect(open).not.toHaveBeenCalled();
-    },
-  );
-  it('accepts exact .json and .wonderdraft_map suffixes', async () => {
-    const base = await mkroot();
-    const a = path.join(base, 'm.json');
-    const b = path.join(base, 'm.wonderdraft_map');
-    await fs.writeFile(a, '1');
-    await fs.writeFile(b, '2');
-    expect(new TextDecoder().decode(await readSelectedDataFile(a, 8))).toBe('1');
-    expect(new TextDecoder().decode(await readSelectedDataFile(b, 8))).toBe('2');
-  });
-  it('checks path before extension', async () => {
-    const open = vi.spyOn(fs, 'open');
-    await fails(readSelectedDataFile('/bad\x00.gdc', 1024), 'PATH');
-    await fails(readSelectedDataFile('relative.gdc', 1024), 'PATH');
-    expect(open).not.toHaveBeenCalled();
   });
   it('pins 4095/4096 transit vs 4097 refusal', async () => {
     const open = vi.spyOn(fs, 'open');
@@ -218,11 +118,6 @@ describe('path, suffix and zero I/O', () => {
 });
 
 describe('regular, size, zero and partial reads', () => {
-  it('reports missing short files without leaking paths', async () => {
-    const base = await mkroot();
-    const missing = path.join(base, 'absent.json');
-    await fails(readSelectedDataFile(missing, 1024), 'MISSING');
-  });
   it('refuses directories with TYPE and closes the handle', async () => {
     const base = await mkroot();
     const dir = path.join(base, 'dir.json');
@@ -266,18 +161,6 @@ describe('regular, size, zero and partial reads', () => {
     expect(
       execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: 5000 }).trim(),
     ).toBe('TYPE');
-  });
-  it('handles zero files and cap zero without allocation tricks', async () => {
-    const base = await mkroot();
-    const empty = path.join(base, 'z.json');
-    await fs.writeFile(empty, '');
-    const a = await readSelectedDataFile(empty, 0);
-    expect(a.length).toBe(0);
-    expect(a).toBeInstanceOf(Uint8Array);
-    const b = await readSelectedDataFile(empty, 0);
-    expect(b.length).toBe(0);
-    expect(b).not.toBe(a);
-    expect(b.buffer).not.toBe(a.buffer);
   });
   it('loops short reads with exact offsets and positions', async () => {
     const base = await mkroot();

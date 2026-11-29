@@ -36,6 +36,7 @@ describe('unit test platform selection', () => {
       const excluded = new Set(excludedUnitTests(platform));
       for (const shared of [
         'tests/unit/protocol.test.ts',
+        'tests/unit/selected-data-file-portable.test.ts',
         'tests/unit/ipc-sender.test.ts',
         'tests/unit/windows-asset-bridge.test.ts',
         'tests/unit/native-path.test.ts',
