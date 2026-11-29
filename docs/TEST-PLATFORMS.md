@@ -73,7 +73,6 @@ the host-aware policy does not implement or claim Windows PCK support.
 | `launcher-display.test.ts` | Windows | Linux XDG/Wayland socket discovery and signal wiring |
 | `map-asset-check-strength.test.ts` | Windows | Linux selected-file/asset backend and XDG configuration |
 | `map-asset-check.test.ts` | Windows | Linux asset-check integration through selected file and PCK backends |
-| `protocol.test.ts` | Windows | POSIX FIFO and symlink-resolved asset protocol fixtures |
 | `selected-config-file-strength.test.ts` | Windows | POSIX selected-file close/path semantics; pure parsing extracted |
 | `selected-config-file.test.ts` | Windows | POSIX `O_NOFOLLOW`, FIFO and symlink-selected JSON descriptors |
 | `selected-data-file-strength.test.ts` | Windows | POSIX `O_NOFOLLOW` and selected-map close semantics |
@@ -125,7 +124,12 @@ in the Linux-only suite:
 | `assets-store-options-portable` | `assets-store-strength.test.ts` | Frozen limits, cap validation before I/O, rejection of non-record options |
 
 Host-specific files retain the filesystem traversal, POSIX symlink/FIFO,
-Linux descriptor and backend-specific behaviors. The next useful splits are
-`protocol.test.ts` (trusted app resources) and the selected asset file
-readers, where semantics differ between Linux descriptor opens and native
-Windows handles. Those require direct host validation, not merely moving tests.
+Linux descriptor and backend-specific behaviors. The shared `protocol.test.ts` runs on Linux and Windows. On Windows it uses
+real NTFS directory junctions for the in-root, outside-root and sibling-prefix
+containment fixtures, with filesystem-read positive controls; Linux retains
+its original file symlinks. The case/trailing-dot aliases use the host's
+actual canonical resolution and must return the exact trusted bytes or a
+path-free 404. Only its two FIFO tests are Linux-only individual skips.
+No production protocol behavior is changed. The selected asset file readers
+remain candidates for further coverage, where Linux descriptor opens and
+native Windows handles differ.
