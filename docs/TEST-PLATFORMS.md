@@ -26,7 +26,6 @@ adversarial junction-substitution regression. Focused `npx vitest` runs also
 fail if the required helper is absent.
 
 ```powershell
-cd E:\Georama
 npm ci
 npm run build
 npm test
@@ -35,7 +34,6 @@ npm test
 ## Linux requirements
 
 ```bash
-cd ~/georama-linux
 npm ci
 npm run build
 npm test

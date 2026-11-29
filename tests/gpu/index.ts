@@ -1,10 +1,17 @@
 import { GlError } from '../../src/renderer/render/gl/errors.ts';
+import { bordersCases } from './cases-borders.ts';
+import { boxesCases } from './cases-boxes.ts';
 import { budgetCases } from './cases-budget.ts';
 import { capsCases } from './cases-caps.ts';
+import { coastCases } from './cases-coast.ts';
 import { composeCases } from './cases-compose.ts';
 import { contextCases } from './cases-context.ts';
+import { elementsCases, elementsFontCases } from './cases-elements.ts';
 import { fboCases } from './cases-fbo.ts';
+import { gradeCases } from './cases-grade.ts';
+import { labelsCases } from './cases-labels.ts';
 import { layersCases } from './cases-layers.ts';
+import { pathsCases } from './cases-paths.ts';
 import { readbackCases } from './cases-readback.ts';
 import { sdfCases, sdfTimingCases } from './cases-sdf.ts';
 import { shaderCases } from './cases-shader.ts';
@@ -79,8 +86,16 @@ const ALL_CASES: readonly GpuCase[] = [
   ...textureCases,
   ...budgetCases,
   ...fboCases,
+  ...gradeCases,
   ...readbackCases,
   ...layersCases,
+  ...labelsCases(),
+  ...elementsCases,
+  ...elementsFontCases(),
+  ...coastCases,
+  ...pathsCases,
+  ...bordersCases,
+  ...boxesCases,
   ...composeCases,
   ...sdfCases,
   ...sdfTimingCases(),
