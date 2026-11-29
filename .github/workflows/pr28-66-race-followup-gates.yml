@@ -1,0 +1,58 @@
+name: Verify propagated native race correction
+on:
+  push:
+    branches:
+      - test/pr28-66-race-followup-gates-20261129
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: PR ${{ matrix.pr }} / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pr: 28
+            ref: fd947c1c7402888866df766a20a963a8d678dbea
+            os: ubuntu-latest
+          - pr: 28
+            ref: fd947c1c7402888866df766a20a963a8d678dbea
+            os: windows-latest
+          - pr: 64
+            ref: 5a7d785177d29e6118a4261c67d61e897da66b5a
+            os: ubuntu-latest
+          - pr: 64
+            ref: 5a7d785177d29e6118a4261c67d61e897da66b5a
+            os: windows-latest
+          - pr: 65
+            ref: d5bdfea893a9ff2d86cf74e7ea7aec7184174c30
+            os: ubuntu-latest
+          - pr: 65
+            ref: d5bdfea893a9ff2d86cf74e7ea7aec7184174c30
+            os: windows-latest
+          - pr: 66
+            ref: cd0561ddfc6c39a1ac5357f7050d5507bda60858
+            os: ubuntu-latest
+          - pr: 66
+            ref: cd0561ddfc6c39a1ac5357f7050d5507bda60858
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - name: Prepare native unit helpers
+        if: runner.os == 'Windows'
+        run: node scripts/prepare-unit-tests.mjs
+      - name: Native race evidence
+        if: runner.os == 'Windows'
+        run: npx vitest run tests/unit/windows-asset-races.test.ts --reporter=verbose
+      - run: npm test
