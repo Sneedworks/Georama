@@ -1,0 +1,66 @@
+name: PR24 Linux sandbox and E2E comparison (fork only)
+on:
+  push:
+    branches: ['test/pr24-linux-e2e-diagnosis-20261129']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: upstream
+            ref: '89639ed80beae22f088e4ad4475505b200aaf9fd'
+          - label: reconciled
+            ref: '2a5a5514ef3e0b6daa78d479eb538ac4515a614c'
+    name: Linux E2E (${{ matrix.label }})
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Record original sandbox mode and reproduce startup
+        shell: bash
+        run: |
+          git rev-parse HEAD
+          cat /etc/os-release
+          id
+          stat -c '%U:%G %a %n' node_modules/electron/dist/chrome-sandbox
+          set +e
+          xvfb-run -a node tests/e2e/smoke.mjs
+          original=$?
+          echo "ORIGINAL_SMOKE_EXIT=$original"
+          xvfb-run -a node tests/e2e/cleanup.mjs
+          echo "ORIGINAL_CLEANUP_EXIT=$?"
+          exit 0
+      - name: Configure Chromium SUID sandbox on disposable hosted runner
+        shell: bash
+        run: |
+          helper="$PWD/node_modules/electron/dist/chrome-sandbox"
+          test -f "$helper" && test ! -L "$helper"
+          sudo chown root:root "$helper"
+          sudo chmod 4755 "$helper"
+          stat -c '%U:%G %a %n' "$helper"
+          test "$(stat -c '%u:%a' "$helper")" = '0:4755'
+          test "$(id -u)" != 0
+      - name: Hidden E2E gates with sandbox enabled
+        shell: bash
+        run: |
+          set +e
+          xvfb-run -a node tests/e2e/smoke.mjs
+          smoke=$?
+          xvfb-run -a node tests/e2e/boundary.mjs
+          boundary=$?
+          xvfb-run -a node tests/e2e/cleanup.mjs
+          cleanup=$?
+          echo "GATE_EXIT smoke=$smoke boundary=$boundary cleanup=$cleanup"
+          test "$smoke" -eq 0 && test "$boundary" -eq 0 && test "$cleanup" -eq 0
