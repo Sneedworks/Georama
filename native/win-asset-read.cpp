@@ -1,6 +1,7 @@
 // Narrow Windows read-only asset backend. Build with MSVC; no external libraries.
 // Usage: georama-win-asset-read.exe <absolute-drive-root> <relative/asset> <max-bytes>
-// stdout: verified bytes only; nonzero exit: a single path-free error code on stderr.
+// stdout: verified bytes only; nonzero exit: normally a path-free error code on stderr.
+// A stdout write failure may instead exit nonzero without a stderr token.
 // The caller MUST enforce the same path/extension/size policy. This helper checks
 // its inputs independently as a second boundary.
 #define WIN32_LEAN_AND_MEAN
@@ -199,12 +200,14 @@ int wmain(int argc, wchar_t** argv) {
   if (!validRoot(root) || !validRelative(relative, parts)) return fail("PATH");
   if (!parseCap(argv[3], cap)) return fail("LIMIT");
 
-  // Retain every ancestor HANDLE and never share DELETE, so each checked name
-  // and object cannot be renamed while traversal continues. Each new object
-  // is opened as a no-follow leaf; resolved handle names must match the held
-  // parent's final DOS path exactly. No pathname precheck is used for access.
+  // Retain the authorized root and each component below it without DELETE
+  // sharing. Ancestors above the root are not held; child opens re-resolve
+  // the spelled path. Each new object is opened as a no-follow leaf and its
+  // final DOS path must match the expected child of the held parent.
   std::vector<Handle> held;
+  std::vector<std::wstring> expectedNames;
   held.reserve(parts.size() + 1);
+  expectedNames.reserve(parts.size() + 1);
   held.emplace_back(CreateFileW(root.c_str(), FILE_READ_ATTRIBUTES, kShare, nullptr,
     OPEN_EXISTING, kFlags, nullptr));
   if (!held.back()) return fail(openError());
@@ -218,7 +221,9 @@ int wmain(int argc, wchar_t** argv) {
   // Opening a selected root with OPEN_REPARSE_POINT only protects the final
   // component. An ancestor may still be a junction. Reject any root whose
   // held handle resolves to a different DOS path than the authorized spelling.
-  if (!sameName(std::wstring(L"\\\\?\\") + root, parent)) return fail("PATH");
+  const std::wstring expectedRoot = std::wstring(L"\\\\?\\") + root;
+  if (!sameName(expectedRoot, parent)) return fail("PATH");
+  expectedNames.push_back(expectedRoot);
   if (parent.back() == L'\\' && parent.size() > 7) parent.pop_back();
 
   for (size_t i = 0; i < parts.size(); ++i) {
@@ -238,6 +243,7 @@ int wmain(int argc, wchar_t** argv) {
     std::wstring actual;
     if (!nameOf(held.back().value, actual)) return fail("IO");
     if (!sameName(expected, actual)) return fail("PATH");
+    expectedNames.push_back(expected);
     parent = std::move(actual);
   }
 
@@ -267,6 +273,14 @@ int wmain(int argc, wchar_t** argv) {
 
   // Never emit partial unverified contents. Only write once all checks pass.
   if (_setmode(_fileno(stdout), _O_BINARY) == -1) return fail("IO");
+  // Recheck the held root, parents and leaf against their original expected
+  // DOS names immediately before output. This is a final check, not a claim
+  // that ancestors above the authorized root are held or immutable.
+  for (size_t i = 0; i < held.size(); ++i) {
+    std::wstring actual;
+    if (!nameOf(held[i].value, actual)) return fail("IO");
+    if (!sameName(expectedNames[i], actual)) return fail("PATH");
+  }
   size_t sent = 0;
   while (sent < bytes.size()) {
     const unsigned count = static_cast<unsigned>(std::min<size_t>(1024 * 1024, bytes.size() - sent));

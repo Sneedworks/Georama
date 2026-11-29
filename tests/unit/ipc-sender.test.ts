@@ -56,6 +56,9 @@ describe('registered IPC enforcement (not just the predicate)', () => {
     frame.url = editor + '#map';
     expect(handler(event)).toEqual({id: 'georama'}); expect(provider).toHaveBeenCalledTimes(1);
     registerIpc(provider, () => null, editor);
-    expect(() => mocked.handle.mock.calls[1][1](event)).toThrow('untrusted sender');
+    // Key by channel, not by position: the shell registers more channels than it used to.
+    const latest = mocked.handle.mock.calls.filter(call => call[0] === 'app:get-info').at(-1);
+    expect(latest).toBeDefined();
+    expect(() => latest?.[1](event)).toThrow('untrusted sender');
   });
 });

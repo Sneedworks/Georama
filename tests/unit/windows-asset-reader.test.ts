@@ -61,6 +61,8 @@ describe.skipIf(process.platform !== 'win32')('native Windows scoped asset file 
     expect(actual).toBeInstanceOf(Uint8Array);
     expect(Buffer.isBuffer(actual)).toBe(false);
     expect(actual.byteLength).toBe(bytes.byteLength);
+    expect(actual.byteOffset).toBe(0);
+    expect(actual.buffer.byteLength).toBe(actual.byteLength);
     // Compare all bytes, not the distinct Uint8Array and Node Buffer prototypes.
     // Buffer.compare accepts either type and avoids a multi-megabyte assertion diff.
     expect(Buffer.compare(actual, bytes)).toBe(0);
@@ -110,13 +112,31 @@ describe.skipIf(process.platform !== 'win32')('native Windows scoped asset file 
     expect(await fs.readFile(path.join(outside, 'leaf.png'), 'utf8')).toBe('OUTSIDE-SECRET');
   });
 
-  it('denies final file links where symlink creation is supported', async () => {
+  it('rejects both names of a deduplicated file within the authorized root', async () => {
+    const { root } = await fixture();
+    await fs.link(path.join(root, 'pack', 'leaf.png'), path.join(root, 'pack', 'duplicate.png'));
+    await fails(root, 'pack/leaf.png', 'PATH');
+    await fails(root, 'pack/duplicate.png', 'PATH');
+  });
+
+  it('reports MISSING exactly for a nonexistent user asset with the helper configured', async () => {
+    const { root } = await fixture();
+    const store = await createAssetStore({ userDataRoot: root });
+    stores.push(store);
+    await expect(store.readImage('symbol', 'user://assets/synthetic/trees/tree'))
+      .rejects.toMatchObject({ code: 'MISSING' });
+  });
+
+  it('denies final file links where symlink creation is supported', async ({ skip }) => {
     const { root, outside } = await fixture();
     const link = path.join(root, 'pack', 'link.png');
     try {
       await fs.symlink(path.join(outside, 'leaf.png'), link, 'file');
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EPERM') return;
+      if ((error as NodeJS.ErrnoException).code === 'EPERM') {
+        skip(true, 'Windows runner does not permit file symlink creation (EPERM)');
+        return;
+      }
       throw error;
     }
     await fails(root, 'pack/link.png', 'PATH');

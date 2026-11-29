@@ -56,7 +56,7 @@ function assertExtent(value: unknown, name: string): asserts value is number {
   }
 }
 
-async function renderLayers(
+export async function renderLayers(
   width: number,
   height: number,
   threshold: number,
