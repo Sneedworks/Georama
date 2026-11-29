@@ -1,6 +1,7 @@
 // Windows-only unsigned developer preview. Not a release or trusted distribution.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { cp, mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,15 +37,16 @@ if (!npmCli || !path.isAbsolute(npmCli)) {
   throw new Error('Invoke packaging through npm run package:win:portable.');
 }
 run(process.execPath, [npmCli, 'run', 'build']);
-const sourceElectron = path.join(repo, 'node_modules', 'electron', 'dist');
+// Resolve the pinned package through the same lazy-loading entry point as the launcher.
+// The require call materializes Electron if npm ci did not download the binary.
+const electronBinary = createRequire(import.meta.url)('electron');
+const sourceElectron = path.dirname(electronBinary);
+if (!path.isAbsolute(electronBinary) || path.resolve(electronBinary).toLowerCase() !==
+    path.join(repo, 'node_modules', 'electron', 'dist', 'electron.exe').toLowerCase()) {
+  throw new Error('Expected the installed Windows Electron executable.');
+}
 const sourceAssetHelper = path.join(repo, 'out', 'windows', 'georama-win-asset-read.exe');
 const sourceSelectedHelper = path.join(repo, 'out', 'windows', 'georama-win-selected-read.exe');
-// Some npm installations defer the Electron binary download until first use.
-try {
-  await requireFile(path.join(sourceElectron, 'electron.exe'));
-} catch {
-  run(process.execPath, [path.join(repo, 'node_modules', 'electron', 'install.js')]);
-}
 await Promise.all([
   requireFile(path.join(sourceElectron, 'electron.exe')),
   requireFile(sourceAssetHelper),
