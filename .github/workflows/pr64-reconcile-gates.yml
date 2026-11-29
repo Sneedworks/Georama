@@ -1,0 +1,40 @@
+name: PR64 reconciled protocol unit gates (fork only)
+
+on:
+  push:
+    branches: ['test/pr64-reconcile-gates-20261129']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  full-unit:
+    name: Full host-specific unit suite on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '3d25c1d231ef53835921013a9bcb11370dc893fb'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - name: Shared protocol and inclusion policy
+        run: npx vitest run tests/unit/protocol.test.ts tests/unit/test-platform-suites.test.ts
+      - name: Full host-selected tests (Windows pretest compiles both helpers)
+        run: npm test
+
+# Both jobs use GitHub-hosted runners; no self-hosted selector is permitted.
+# No release signing, PCK-on-Windows, or GPU/Electron E2E coverage is asserted.
