@@ -50,6 +50,10 @@ process.env.GEORAMA_FIRSTLIGHT_DIR = input;
 process.env.GEORAMA_FIRSTLIGHT_OUT = output;
 delete process.env.GEORAMA_GPU_ONLY;
 delete process.env.GEORAMA_SDF_TIMING_SIZES;
+// Do not inherit opt-in real-map, symbol or texture inputs from the shell.
+for (const name of ['GEORAMA_REALMAP_DIR', 'GEORAMA_SYMBOLS_DIR', 'GEORAMA_SYMBOLS_OUT', 'GEORAMA_TEXTURE_DIR']) {
+  delete process.env[name];
+}
 // Existing gl.mjs checks all default cases, real-GPU capability, exact pixels
 // and orientation before declaring success. It owns the Electron lifecycle.
 await import('./gl.mjs');
