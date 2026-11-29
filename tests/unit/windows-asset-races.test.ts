@@ -7,8 +7,12 @@ import { readAssetFile } from '../../electron/assets/open.ts';
 import { configureWindowsAssetHelper } from '../../electron/assets/windows-read.ts';
 
 const fixtures: string[] = [];
-beforeAll(() => {
-  if (process.platform === 'win32') configureWindowsAssetHelper(fileURLToPath(new URL('../../', import.meta.url)));
+beforeAll(async () => {
+  if (process.platform === 'win32') {
+    const checkoutRoot = fileURLToPath(new URL('../../', import.meta.url));
+    configureWindowsAssetHelper(checkoutRoot);
+    await fs.access(path.join(checkoutRoot, 'out', 'windows', 'georama-win-asset-read.exe'));
+  }
 });
 afterEach(async () => {
   for (const fixture of fixtures.splice(0)) {
@@ -18,7 +22,9 @@ afterEach(async () => {
 
 describe.skipIf(process.platform !== 'win32')('Windows adversarial asset open and substitution', () => {
   it('never yields outside-root contents while a directory is replaced by a junction', async () => {
-    const base = await fs.mkdtemp(path.join(os.tmpdir(), 'georama-asset-race-'));
+    // Use the actual temporary directory, not a possible runner junction alias;
+    // the adversarial test substitutes its own explicitly created junction.
+    const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'georama-asset-race-')));
     fixtures.push(base);
     const root = path.join(base, 'root');
     const outside = path.join(base, 'outside');
@@ -29,16 +35,21 @@ describe.skipIf(process.platform !== 'win32')('Windows adversarial asset open an
     await fs.writeFile(path.join(pack, 'leaf.png'), 'INSIDE');
     await fs.writeFile(path.join(outside, 'leaf.png'), 'OUTSIDE-SECRET');
 
-    for (let round = 0; round < 12; round++) {
+    let insideReads = 0;
+    // Round zero is a positive control: complete the read before replacement.
+    // The remaining twelve rounds race the read against directory replacement.
+    for (let round = 0; round < 13; round++) {
       const attempt = readAssetFile(root, 'pack/leaf.png', 32)
         .then((bytes) => ({ bytes, error: undefined }), (error: { code?: string }) => ({ bytes: undefined, error }));
+      if (round === 0) await attempt;
       let renamed = false;
       try {
         try {
           await fs.rename(pack, parked);
           renamed = true;
+          expect(await fs.readFile(path.join(parked, 'leaf.png'), 'utf8')).toBe('INSIDE');
           await fs.symlink(outside, pack, 'junction');
-          await fs.rm(pack, { recursive: true, force: true });
+          expect((await fs.lstat(pack)).isSymbolicLink()).toBe(true);
         } catch (error) {
           // An already-held no-delete-share handle should block replacement.
           expect(['EACCES', 'EPERM', 'EBUSY', 'ENOTEMPTY', 'EEXIST']).toContain(
@@ -46,6 +57,8 @@ describe.skipIf(process.platform !== 'win32')('Windows adversarial asset open an
           );
         }
       } finally {
+        // Keep the substituted junction in place until the attempt completes.
+        await attempt;
         if (renamed) {
           await fs.rm(pack, { recursive: true, force: true });
           await fs.rename(parked, pack);
@@ -54,10 +67,12 @@ describe.skipIf(process.platform !== 'win32')('Windows adversarial asset open an
       const result = await attempt;
       if (result.bytes !== undefined) {
         expect(new TextDecoder().decode(result.bytes)).toBe('INSIDE');
+        insideReads++;
       } else {
         expect(['PATH', 'MISSING', 'IO']).toContain(result.error?.code);
       }
     }
+    expect(insideReads).toBeGreaterThan(0);
     expect(await fs.readFile(path.join(outside, 'leaf.png'), 'utf8')).toBe('OUTSIDE-SECRET');
   }, 35_000);
 });
