@@ -27,3 +27,55 @@ jobs:
           test "$code" -ne 0
           grep -F 'app.asar.unpacked' /tmp/pr24-red.txt
           grep -E '1 failed' /tmp/pr24-red.txt
+
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '2a5a5514ef3e0b6daa78d479eb538ac4515a614c'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - if: runner.os == 'Windows'
+        run: node scripts/build-win-asset-helper.mjs
+      - if: runner.os == 'Windows'
+        run: node scripts/build-win-selected-helper.mjs
+      - name: Shared and native reader regressions
+        run: >-
+          npx vitest run
+          tests/unit/native-path.test.ts
+          tests/unit/msvc-environment.test.ts
+          tests/unit/windows-asset-bridge.test.ts
+          tests/unit/windows-asset-config.test.ts
+          tests/unit/windows-asset-packaged-path.test.ts
+          tests/unit/windows-asset-reader.test.ts
+          tests/unit/windows-asset-races.test.ts
+          tests/unit/windows-selected-bridge.test.ts
+          tests/unit/windows-selected-files.test.ts
+          --no-file-parallelism
+      - name: Full Linux unit gate
+        if: runner.os == 'Linux'
+        run: npm test
+      - name: Linux hidden smoke, boundary and cleanup
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set +e
+          xvfb-run -a node tests/e2e/smoke.mjs
+          smoke=$?
+          xvfb-run -a node tests/e2e/boundary.mjs
+          boundary=$?
+          xvfb-run -a node tests/e2e/cleanup.mjs
+          cleanup=$?
+          echo "GATE_EXIT smoke=$smoke boundary=$boundary cleanup=$cleanup"
+          test "$smoke" -eq 0 && test "$boundary" -eq 0 && test "$cleanup" -eq 0
