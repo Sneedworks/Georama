@@ -1,0 +1,58 @@
+name: Verify current stacked PRs on merged upstream baseline
+on:
+  push:
+    branches:
+      - test/pr28-66-merged-base-gates-20261129
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: PR ${{ matrix.pr }} / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pr: 28
+            ref: 205960a800de1cefafa5faafa1e82faa1e402d3e
+            os: ubuntu-latest
+          - pr: 28
+            ref: 205960a800de1cefafa5faafa1e82faa1e402d3e
+            os: windows-latest
+          - pr: 64
+            ref: 4e72497dff5f8699e9d8575eacb428131e363da2
+            os: ubuntu-latest
+          - pr: 64
+            ref: 4e72497dff5f8699e9d8575eacb428131e363da2
+            os: windows-latest
+          - pr: 65
+            ref: 9446c130bfecb67bb42a052ed7757d128a1030f8
+            os: ubuntu-latest
+          - pr: 65
+            ref: 9446c130bfecb67bb42a052ed7757d128a1030f8
+            os: windows-latest
+          - pr: 66
+            ref: ebf4dc03455731d8b022018fc4681a15fdd099ca
+            os: ubuntu-latest
+          - pr: 66
+            ref: ebf4dc03455731d8b022018fc4681a15fdd099ca
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - name: Prepare native unit helpers
+        if: runner.os == 'Windows'
+        run: node scripts/prepare-unit-tests.mjs
+      - name: Native race evidence
+        if: runner.os == 'Windows'
+        run: npx vitest run tests/unit/windows-asset-races.test.ts --reporter=verbose
+      - run: npm test
