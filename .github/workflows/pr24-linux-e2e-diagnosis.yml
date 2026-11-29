@@ -34,7 +34,9 @@ jobs:
           git rev-parse HEAD
           cat /etc/os-release
           id
+          node -e "require('electron')"
           binary=$(node -p "require('electron')")
+          test -f "$binary" && test -x "$binary"
           printf 'Resolved Electron binary: %s\n' "$binary"
           ls -la "$(dirname "$binary")"
           stat -c '%U:%G %a %n' "$(dirname "$binary")/chrome-sandbox" || true
@@ -48,7 +50,9 @@ jobs:
       - name: Configure Chromium SUID sandbox on disposable hosted runner
         shell: bash
         run: |
+          node -e "require('electron')"
           binary=$(node -p "require('electron')")
+          test -f "$binary" && test -x "$binary"
           helper="$(dirname "$binary")/chrome-sandbox"
           test -f "$helper" && test ! -L "$helper"
           sudo chown root:root "$helper"
