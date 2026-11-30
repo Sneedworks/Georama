@@ -1,0 +1,40 @@
+name: Selective label grid acceptance
+on:
+  push:
+    branches: ['verify/label-selective-grid-v2']
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Pin candidate and baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp scripts/benchmark-paired-campaign.mjs "$RUNNER_TEMP/benchmark-paired-campaign.mjs"
+          git worktree add --detach "$RUNNER_TEMP/baseline" 94411fa2527e2aebec1008234345ca284b585868
+          git checkout --detach d15e6375ff7422a50b323563ffc74f97eece301e
+          git rev-parse HEAD
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - name: Paired benchmark in two fresh Node processes
+        shell: bash
+        run: |
+          set -euo pipefail
+          for cohort in 1 2; do
+            node --expose-gc "$RUNNER_TEMP/benchmark-paired-campaign.mjs" labels "$RUNNER_TEMP/baseline" "$PWD" "$cohort"
+          done
