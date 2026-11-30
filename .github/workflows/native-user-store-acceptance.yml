@@ -1,0 +1,26 @@
+name: Native user asset-store coverage acceptance
+on:
+  push:
+    branches: ['verify/native-user-asset-store-contracts']
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 'cbd53e398a997b7396aad77482a66be460478dad'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: npx vitest run tests/unit/assets-user-store-portable.test.ts
