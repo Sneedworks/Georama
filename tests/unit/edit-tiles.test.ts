@@ -1,6 +1,6 @@
 // Card 2.3, detail v2.2 (bbaee86): TileGrid (D2). RED stage: this file imports modules that do not
 // exist yet, so it fails at import with missing-module errors, as the detail expects.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Verdict } from '../../src/core/edit/command.ts';
 import { TILE, TileGrid } from '../../src/core/edit/tiles.ts';
 import { buildTileWrite, type CellWrite } from '../../src/core/edit/tile-command.ts';
@@ -66,5 +66,28 @@ describe('card 2.3 D2: TileGrid', () => {
     expect(grid.snapshot()[0]).toBe(5);
     before[1] = 77;
     expect(grid.snapshot()[1]).toBe(0);
+  });
+});
+
+describe('sparse large tile index', () => {
+  it('does not allocate an empty dense index for a large mostly absent grid', () => {
+    const original = Array.prototype.fill;
+    let dense = 0;
+    const spy = vi.spyOn(Array.prototype, 'fill').mockImplementation(function(this: unknown[], value: unknown, start?: number, end?: number) {
+      if (this.length === 16384 && value === null) dense++;
+      return original.call(this, value, start, end);
+    });
+    let grid: TileGrid;
+    try { grid = new TileGrid(16384, 16384, 1); }
+    finally { spy.mockRestore(); }
+    expect(dense).toBe(0);
+    expect(grid.cellValue(16383,16383)).toEqual(new Uint8Array([0]));
+    const command = must(buildTileWrite(grid,[cell(16383,16383,7)],TILE*TILE*4));
+    command.apply();
+    expect(grid.cellValue(16383,16383)[0]).toBe(7);
+    command.revert();
+    expect(grid.tileBytes(16383)).toBeNull();
+    command.apply();
+    expect(grid.cellValue(16383,16383)[0]).toBe(7);
   });
 });
