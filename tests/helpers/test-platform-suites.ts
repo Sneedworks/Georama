@@ -16,7 +16,6 @@ export const linuxOnlyUnitTests = Object.freeze([
   'tests/unit/assets-theme-store-strength.test.ts',
   'tests/unit/assets-theme-store.test.ts',
   'tests/unit/check-map-assets-cli.test.ts',
-  'tests/unit/corpus-runner.test.ts',
   'tests/unit/gl-runner-lifecycle.test.ts',
   'tests/unit/launcher-display.test.ts',
   'tests/unit/map-asset-check-strength.test.ts',
