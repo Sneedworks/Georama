@@ -44,7 +44,8 @@ export function accumulateTerrainFlow(options: TerrainFlowOptions): TerrainFlowR
   }
 
   const downstream = new Int32Array(count).fill(-1);
-  const indegree = new Uint32Array(count);
+  // A D8 cell has at most eight incoming edges, one per adjacent cell.
+  const indegree = new Uint8Array(count);
   for (let index = 0; index < count; index++) {
     const x = index % width;
     const y = Math.floor(index / width);
