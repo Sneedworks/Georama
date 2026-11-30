@@ -1,0 +1,26 @@
+name: Native synthetic corpus coverage acceptance
+on:
+  push:
+    branches: ['verify/native-corpus-runner']
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 'a1c334cd0f512c683b7fe5a3e768f8156c719b7a'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: npx vitest run tests/unit/corpus-runner.test.ts
