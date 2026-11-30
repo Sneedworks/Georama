@@ -1,0 +1,55 @@
+name: FastLZ overlap acceptance
+on:
+  push:
+    branches: ['verify/fastlz-overlap-bulk']
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Pin candidate and baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp scripts/benchmark-paired-campaign.mjs "$RUNNER_TEMP/benchmark-paired-campaign.mjs"
+          git worktree add --detach "$RUNNER_TEMP/baseline" 94411fa2527e2aebec1008234345ca284b585868
+          git checkout --detach 1a520bb4d9dd5130a0cd8c41fcac37eb6ef367e1
+          git rev-parse HEAD
+      - run: npm ci
+      - name: Confirm long-overlap assertion RED
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git checkout --detach 5e0007e006fe31624b07d33c3cecee75e6359868
+          set +e
+          npx vitest run tests/unit/gcpf.test.ts -t "uses bounded expanding copies" > "$RUNNER_TEMP/red.log" 2>&1
+          rc=$?
+          set -e
+          cat "$RUNNER_TEMP/red.log"
+          git checkout --detach 1a520bb4d9dd5130a0cd8c41fcac37eb6ef367e1
+          test "$rc" -eq 1
+          grep -F 'AssertionError' "$RUNNER_TEMP/red.log"
+          grep -F '1 failed' "$RUNNER_TEMP/red.log"
+      - run: npm run build
+      - run: npm test
+      - name: Paired benchmark in two fresh Node processes
+        shell: bash
+        run: |
+          set -euo pipefail
+          for cohort in 1 2; do
+            node --expose-gc "$RUNNER_TEMP/benchmark-paired-campaign.mjs" fastlz "$RUNNER_TEMP/baseline" "$PWD" "$cohort"
+          done

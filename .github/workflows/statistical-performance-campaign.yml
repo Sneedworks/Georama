@@ -1,0 +1,82 @@
+name: Statistical core performance campaign
+on:
+  push:
+    branches: ['verify/performance-statistical-campaign']
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        candidate:
+          - kind: labels
+            head: 771100c7a971f2e1027ece353fd5ed6e6d0ff1f5
+            red: a498f4882a54f236dbff4caaa79a61f5f0f8851f
+            test: tests/unit/core-label-collision.test.ts
+            grep: 'avoids the quadratic accepted-array scan'
+          - kind: fastlz
+            head: 8d52addffefa6f4c1ff397a020b783ff0b6c312a
+            red: 5fc222bc06ab57e333027c343f0e927c6bc4008a
+            test: tests/unit/gcpf.test.ts
+            grep: 'uses bulk operations for long runs'
+          - kind: atlas
+            head: 3aa044a4a5258c75706decd445693bfe395a33b8
+            red: 9efa6d3901ec47444e2a15b88693d025dd16d26a
+            test: tests/unit/labels-frame.test.ts
+            grep: 'collects shared glyphs without materializing'
+          - kind: save
+            head: 65978061dce27ae3e629b08b1bd30c31bdbbef23
+            red: 0204123b58bff6d29c9857750a0b1ab8352dc2f9
+            test: tests/unit/save-map.test.ts
+            grep: 'enumerates each compared root only once'
+          - kind: tiles
+            head: eac37491fbdee8bd7dc73a8a528b9144e998878b
+            red: 5f548abdf860925079d540aa1a537ca96316430b
+            test: tests/unit/edit-tiles.test.ts
+            grep: 'does not allocate an empty dense index'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Pin candidate, baseline and verification tool
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp scripts/benchmark-paired-campaign.mjs "$RUNNER_TEMP/benchmark-paired-campaign.mjs"
+          git worktree add --detach "$RUNNER_TEMP/baseline" 94411fa2527e2aebec1008234345ca284b585868
+          git checkout --detach ${{ matrix.candidate.head }}
+          git rev-parse HEAD
+          node --version
+      - run: npm ci
+      - name: Assertion RED
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git checkout --detach ${{ matrix.candidate.red }}
+          set +e
+          npx vitest run ${{ matrix.candidate.test }} -t "${{ matrix.candidate.grep }}" > "$RUNNER_TEMP/red.log" 2>&1
+          rc=$?
+          set -e
+          cat "$RUNNER_TEMP/red.log"
+          git checkout --detach ${{ matrix.candidate.head }}
+          test "$rc" -eq 1
+          grep -F 'AssertionError' "$RUNNER_TEMP/red.log"
+          grep -F '1 failed' "$RUNNER_TEMP/red.log"
+      - run: npm run build
+      - run: npm test
+      - name: Paired benchmark in two fresh Node processes
+        shell: bash
+        run: |
+          set -euo pipefail
+          for cohort in 1 2; do
+            node --expose-gc "$RUNNER_TEMP/benchmark-paired-campaign.mjs" "${{ matrix.candidate.kind }}" "$RUNNER_TEMP/baseline" "$PWD" "$cohort"
+          done
