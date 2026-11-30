@@ -69,7 +69,6 @@ the host-aware policy does not implement or claim Windows PCK support.
 | `assets-theme-store.test.ts` | Windows | Linux PCK-backed theme metadata sources |
 | `check-map-assets-cli.test.ts` | Windows | XDG config, Unix selected paths and Linux asset checker backend |
 | `corpus-runner.test.ts` | Windows | POSIX symlink, FIFO and Unix corpus paths; pure verdicts extracted |
-| `gl-runner-lifecycle.test.ts` | Windows | POSIX signals and process termination conventions |
 | `launcher-display.test.ts` | Windows | Linux XDG/Wayland socket discovery and signal wiring |
 | `map-asset-check-strength.test.ts` | Windows | Linux selected-file/asset backend and XDG configuration |
 | `map-asset-check.test.ts` | Windows | Linux asset-check integration through selected file and PCK backends |
@@ -149,3 +148,10 @@ shared composition tests verify decoding waits for the reader promise,
 including a real backend read. Windows `PATH` rather than `EXTENSION` is
 expected for noncanonical trailing separators/spaces. No production policy
 or reader code changes.
+
+The candidate shared `gl-runner-lifecycle.test.ts` executes the real runner
+source with deterministic bundle/launcher/debugger stubs in a Node child.
+Its eight non-signal cases are portable; the two POSIX signal-delivery/exit
+status cases remain Linux-only individual skips on Windows. These tests
+verify runner orchestration, not actual Windows process containment or GPU
+behavior. Recheck against the actual merged #60 runner before integration.
