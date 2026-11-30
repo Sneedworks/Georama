@@ -4,7 +4,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { crc32 as nodeCrc32 } from 'node:zlib';
 import { buildPck, makePng } from '../helpers/pck-synthetic.ts';
 import { AssetStoreError, createAssetStore } from '../../electron/assets/store.ts';
 import type { AssetStore } from '../../electron/assets/store.ts';
@@ -45,22 +44,6 @@ describe('asset store vertical 1: builtin positive', () => {
   });
 });
 
-describe('asset store vertical 2: user route', () => {
-  it('reads a user image from the user data root with exact bytes and key', async () => {
-    const png = makePng({ width: 2, height: 3 });
-    const base = await makeDir('georama-store-v2-');
-    const userDataRoot = path.join(base, 'user');
-    await fs.mkdir(path.join(userDataRoot, 'assets', 'synthetic-pack', 'trees'), { recursive: true });
-    await fs.writeFile(path.join(userDataRoot, 'assets', 'synthetic-pack', 'trees', 'tree.png'), png);
-    const store = await createAssetStore({ userDataRoot });
-    openStores.push(store);
-    const img = await store.readImage('symbol', 'user://assets/synthetic-pack/trees/tree');
-    expect(img.key).toBe('user:synthetic-pack/trees/tree.png');
-    expect(img.info.width).toBe(2);
-    expect(img.info.height).toBe(3);
-    expect(img.bytes).toEqual(png);
-  });
-});
 
 async function waitForCondition(cond: () => boolean, ms: number, what: string): Promise<void> {
   const start = Date.now();
@@ -220,20 +203,6 @@ describe('asset store vertical 3: global concurrency and close drain', () => {
   });
 });
 
-function patchU32BE(bytes: Uint8Array, pos: number, value: number): void {
-  bytes[pos] = (value >>> 24) & 0xff;
-  bytes[pos + 1] = (value >>> 16) & 0xff;
-  bytes[pos + 2] = (value >>> 8) & 0xff;
-  bytes[pos + 3] = value & 0xff;
-}
-
-function withIhdrWidth(png: Uint8Array, width: number): Uint8Array {
-  const copy = Uint8Array.from(png);
-  patchU32BE(copy, 16, width);
-  patchU32BE(copy, 29, nodeCrc32(copy.subarray(12, 29)) >>> 0);
-  return copy;
-}
-
 async function openPckLinks(): Promise<string[]> {
   const found: string[] = [];
   for (const name of await fs.readdir('/proc/self/fd')) {
@@ -349,17 +318,6 @@ describe('asset store vertical 4: caps, options and PNG strictness', () => {
     expect(img.key).toBe('pck:res://sprites/synthetic/tree.wonderdraft_image');
   });
 
-  it('supports an empty store with zero IO and a working close', async () => {
-    const emptyA = await createAssetStore();
-    openStores.push(emptyA);
-    const emptyB = await createAssetStore({});
-    openStores.push(emptyB);
-    await expect(emptyA.readImage('symbol', 'res://sprites/synthetic/tree')).rejects.toMatchObject({ code: 'ROOT' });
-    await expect(emptyB.readImage('symbol', 'user://assets/p/f')).rejects.toMatchObject({ code: 'ROOT' });
-    await emptyA.close();
-    await emptyB.close();
-    await expect(emptyA.readImage('symbol', 'res://sprites/synthetic/tree')).rejects.toMatchObject({ code: 'CLOSED' });
-  });
 
   it('enforces exact byte caps without IO before admission', async () => {
     const png = makePng({ width: 2, height: 3 });
@@ -400,51 +358,6 @@ describe('asset store vertical 4: caps, options and PNG strictness', () => {
     expect(ok.bytes).toEqual(png);
   });
 
-  it('validates the whole PNG and preserves typed failures without caching', async () => {
-    const good = makePng({ width: 2, height: 3 });
-    const badCrc = Uint8Array.from(good);
-    badCrc[41] ^= 0x01;
-    const zeroWidth = withIhdrWidth(good, 0);
-    const badSig = Uint8Array.from(good);
-    badSig[0] = 0;
-    const truncated = good.subarray(0, 20);
-    const base = await makeDir('georama-store-v4f-');
-    const userDataRoot = path.join(base, 'user');
-    const dir = path.join(userDataRoot, 'assets', 'p', 't');
-    await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(path.join(dir, 'good.png'), good);
-    await fs.writeFile(path.join(dir, 'badcrc.png'), badCrc);
-    await fs.writeFile(path.join(dir, 'zerow.png'), zeroWidth);
-    await fs.writeFile(path.join(dir, 'badsig.png'), badSig);
-    await fs.writeFile(path.join(dir, 'short.png'), truncated);
-    const store = await createAssetStore({ userDataRoot });
-    openStores.push(store);
-    await expect(store.readImage('symbol', 'user://assets/p/t/badcrc')).rejects.toMatchObject({
-      name: 'PngError',
-      code: 'CRC',
-    });
-    await expect(store.readImage('symbol', 'user://assets/p/t/zerow')).rejects.toMatchObject({
-      name: 'PngError',
-      code: 'IHDR',
-    });
-    await expect(store.readImage('symbol', 'user://assets/p/t/badsig')).rejects.toMatchObject({
-      name: 'PngError',
-      code: 'SIGNATURE',
-    });
-    await expect(store.readImage('symbol', 'user://assets/p/t/short')).rejects.toMatchObject({ name: 'PngError' });
-    const first = await store.readImage('symbol', 'user://assets/p/t/good');
-    const second = await store.readImage('symbol', 'user://assets/p/t/good');
-    expect(first.bytes).toEqual(good);
-    expect(second.bytes).toEqual(good);
-    expect(first.bytes).not.toBe(second.bytes);
-    expect(Object.isFrozen(first)).toBe(true);
-    expect(Object.isFrozen(first.ref)).toBe(true);
-    expect(Object.isFrozen(first.info)).toBe(true);
-    expect(Object.isFrozen(first.bytes)).toBe(false);
-    first.bytes[0] ^= 0xff;
-    const third = await store.readImage('symbol', 'user://assets/p/t/good');
-    expect(third.bytes).toEqual(good);
-  });
 
   it('rejects a changed archive and never falls back between roots', async () => {
     const pngA = makePng({ width: 2, height: 3 });
@@ -646,16 +559,6 @@ describe('asset store vertical 5: roots, links and close failure', () => {
     }
   });
 
-  it('closes a user-only store cleanly', async () => {
-    const base = await makeDir('georama-store-v5d-');
-    const userDataRoot = path.join(base, 'user');
-    await fs.mkdir(path.join(userDataRoot, 'assets', 'p'), { recursive: true });
-    const store = await createAssetStore({ userDataRoot });
-    openStores.push(store);
-    await store.close();
-    await store.close();
-    await expect(store.readImage('symbol', 'user://assets/p/f')).rejects.toMatchObject({ code: 'CLOSED' });
-  });
 });
 
 describe('asset store memory bound: four-read encoded-buffer cap', () => {

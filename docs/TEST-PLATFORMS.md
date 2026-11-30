@@ -62,11 +62,11 @@ the host-aware policy does not implement or claim Windows PCK support.
 | `assets-pck-file-strength.test.ts` | Windows | POSIX descriptor lifetime, filesystem metadata and PCK snapshot identity |
 | `assets-pck-file.test.ts` | Windows | POSIX `O_NOFOLLOW` and FIFO descriptor behavior |
 | `assets-store-strength.test.ts` | Windows | Linux PCK and descriptor-backed asset-store behavior; pure options extracted |
-| `assets-store.test.ts` | Windows | Linux `/proc/self/fd` and FIFO-backed store sessions |
-| `assets-symbol-store-strength.test.ts` | Windows | Linux PCK-backed symbol metadata and descriptor concurrency |
-| `assets-symbol-store.test.ts` | Windows | Linux PCK descriptor and metadata source semantics |
-| `assets-theme-store-strength.test.ts` | Windows | Linux PCK-backed theme read admission and descriptor lifecycle |
-| `assets-theme-store.test.ts` | Windows | Linux PCK-backed theme metadata sources |
+| `assets-store.test.ts` | Windows | Linux `/proc/self/fd` and FIFO-backed store sessions; user-only contracts extracted |
+| `assets-symbol-store-strength.test.ts` | Windows | Linux PCK-backed symbol metadata and descriptor concurrency; user-only contracts extracted |
+| `assets-symbol-store.test.ts` | Windows | Linux PCK descriptor and metadata source semantics; user-only contracts extracted |
+| `assets-theme-store-strength.test.ts` | Windows | Linux user-theme admission with injected POSIX FileHandle.read gating |
+| `assets-theme-store.test.ts` | Windows | Linux PCK-backed theme metadata sources and descriptor concurrency; user-only contracts extracted |
 | `check-map-assets-cli.test.ts` | Windows | XDG config, Unix selected paths and Linux asset checker backend |
 | `corpus-runner.test.ts` | Windows | POSIX symlink, FIFO and Unix corpus paths; pure verdicts extracted |
 | `gl-runner-lifecycle.test.ts` | Windows | POSIX signals and process termination conventions |
@@ -149,3 +149,13 @@ shared composition tests verify decoding waits for the reader promise,
 including a real backend read. Windows `PATH` rather than `EXTENSION` is
 expected for noncanonical trailing separators/spaces. No production policy
 or reader code changes.
+
+The shared `assets-user-store-portable.test.ts` moves 29 existing user-only image,
+symbol metadata and theme metadata cases from the three Linux-only store files.
+On Windows it configures and requires the compiled native asset helper; on Linux
+it uses the held-descriptor reader. Canonical temporary paths avoid inherited
+TEMP aliases. It additionally exercises four mixed-method admissions, BUSY,
+missing-root precedence, and close drain using actual user reads on both hosts.
+The original PCK cases and injected FileHandle.read/descriptor lifetime tests
+remain Linux-only, including user-only memory-region instrumentation that
+cannot observe Win32 helper IO. No production code or Windows PCK change.
