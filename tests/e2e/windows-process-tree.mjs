@@ -34,7 +34,7 @@ export function remainingOwnedProcesses(rows, owned) {
   return rows.filter(p => ids.has(key(p)));
 }
 
-async function powershell(script, env) {
+export async function powershell(script, env) {
   if (process.platform !== 'win32') throw new Error('Windows process observation requires native Windows');
   const systemRoot = process.env.SystemRoot;
   if (!systemRoot || !path.win32.isAbsolute(systemRoot)) throw new Error('Missing Windows SystemRoot');
@@ -56,6 +56,7 @@ $rows = @(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Crea
       parent = [int64]$_.ParentProcessId
       created = ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()
       profile = ($null -ne $_.CommandLine -and $_.CommandLine -match $pattern)
+      renderer = ($null -ne $_.CommandLine -and $_.CommandLine -match '(?:^|\s)--type=renderer(?:\s|$)')
     }
   }
 })
