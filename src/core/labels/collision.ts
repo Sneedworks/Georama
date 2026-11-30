@@ -37,6 +37,18 @@ function buildAcceptedGrid(extents: readonly Extents[], accepted: readonly numbe
   const rows = tall * 4 >= extents.length * 3 ? 1 : GRID_SIDE;
   const bin = (value: number, min: number, span: number, side: number): number =>
     span === 0 || side === 1 ? 0 : Math.max(0, Math.min(side - 1, Math.floor(((value / 2 - min / 2) / span) * side)));
+  // A far-away box can make all ordinary coordinates collapse into one
+  // grid cell. Reject that case before allocating per-box index storage.
+  const sampleCounts = new Uint16Array(columns * rows);
+  let sampleCount = 0, busiest = 0;
+  const sampleStride = Math.max(1, Math.floor(extents.length / 64));
+  for (let i = 0; i < extents.length; i += sampleStride) {
+    const e = extents[i];
+    const cell = bin(e.y, minY, spanY, rows) * columns + bin(e.x, minX, spanX, columns);
+    busiest = Math.max(busiest, ++sampleCounts[cell]);
+    sampleCount++;
+  }
+  if (busiest * 4 >= sampleCount * 3) return undefined;
   const bins = new Uint8Array(extents.length * 4);
   const large = new Uint8Array(extents.length);
   for (let i = 0; i < extents.length; i++) {
@@ -106,6 +118,20 @@ function buildAcceptedGrid(extents: readonly Extents[], accepted: readonly numbe
   return { accept, collides, selective };
 }
 
+// Keep the original inner loop isolated from grid selection and dispatch.
+function scanLinear(extents: readonly Extents[], accepted: number[], rejected: number[], start: number, end: number): void {
+  for (let i = start; i < end; i++) {
+    const candidate = extents[i];
+    const collision = accepted.some(j => {
+      const prior = extents[j];
+      return candidate.x < prior.right && candidate.right > prior.x &&
+        candidate.y < prior.bottom && candidate.bottom > prior.y;
+    });
+    if (collision) rejected.push(i);
+    else accepted.push(i);
+  }
+}
+
 /**
  * Greedily retain candidates in caller order. Earlier accepted labels take
  * precedence; rejected labels never block later candidates. Boxes use
@@ -137,25 +163,23 @@ export function selectNonOverlappingLabels(
 
   const accepted: number[] = [];
   const rejected: number[] = [];
-  let grid: ReturnType<typeof buildAcceptedGrid> | undefined;
-  for (let i = 0; i < extents.length; i++) {
-    // Small sets stay on the original path; high overlap keeps the
-    // accepted prefix small, so an index cannot amortize its setup cost.
-    if (i === GRID_PREFIX && extents.length >= MIN_INDEXED_BOXES && accepted.length >= MIN_ACCEPTED) {
-      const probe = buildAcceptedGrid(extents, accepted);
-      for (const j of accepted) probe.accept(j);
-      if (probe.selective(i)) grid = probe;
-    }
-    const candidate = extents[i];
-    const collision = grid ? grid.collides(i) : accepted.some(j => {
-      const prior = extents[j];
-      return candidate.x < prior.right && candidate.right > prior.x &&
-        candidate.y < prior.bottom && candidate.bottom > prior.y;
-    });
-    if (collision) rejected.push(i);
-    else {
-      accepted.push(i);
-      grid?.accept(i);
+  const count = extents.length;
+  if (count < MIN_INDEXED_BOXES) {
+    scanLinear(extents, accepted, rejected, 0, count);
+  } else {
+    scanLinear(extents, accepted, rejected, 0, GRID_PREFIX);
+    const grid = accepted.length >= MIN_ACCEPTED ? buildAcceptedGrid(extents, accepted) : undefined;
+    if (grid) for (const j of accepted) grid.accept(j);
+    if (!grid || !grid.selective(GRID_PREFIX)) {
+      scanLinear(extents, accepted, rejected, GRID_PREFIX, count);
+    } else {
+      for (let i = GRID_PREFIX; i < count; i++) {
+        if (grid.collides(i)) rejected.push(i);
+        else {
+          accepted.push(i);
+          grid.accept(i);
+        }
+      }
     }
   }
   return { ok: true, accepted, rejected };
