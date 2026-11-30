@@ -25,6 +25,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - run: npm test
       - run: npx vitest run tests/unit/windows-e2e-reliability.test.ts
       - name: Native Windows startup and cleanup (not a GPU capability gate)
         if: runner.os == 'Windows'

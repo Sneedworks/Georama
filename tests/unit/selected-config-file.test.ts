@@ -1,8 +1,14 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { configureWindowsSelectedFileHelper } from '../../electron/data/windows-selected-read.ts';
+vi.mock('node:child_process', async original => {
+  const actual = await original<typeof import('node:child_process')>();
+  return { ...actual, spawn: vi.fn(actual.spawn) };
+});
 import * as selectedFile from '../../electron/data/selected-file.ts';
 import { CONFIG_LIMITS, ConfigError } from '../../electron/assets/config.ts';
 import * as configMod from '../../electron/assets/config.ts';
@@ -11,14 +17,25 @@ import * as assetJson from '../../src/core/assets/asset-json.ts';
 import { AssetJsonError } from '../../src/core/assets/asset-json.ts';
 import { readSelectedConfigFile } from '../../electron/data/config-file.ts';
 
+const windows = process.platform === 'win32';
+const native = (posix: string) => windows ? 'C:' + posix.replaceAll('/', '\\') : posix;
+const checkoutRoot = fileURLToPath(new URL('../../', import.meta.url));
+beforeAll(async () => {
+  if (windows) {
+    configureWindowsSelectedFileHelper(checkoutRoot);
+    await fs.access(path.join(checkoutRoot, 'out', 'windows', 'georama-win-selected-read.exe'));
+  }
+});
+beforeEach(() => { vi.mocked(spawn).mockClear(); });
 const roots: string[] = [];
 async function mkroot(): Promise<string> {
-  const base = await fs.mkdtemp(path.join(process.env.TMPDIR ?? os.tmpdir(), 'sel-cfg-'));
+  const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'sel-cfg-')));
   roots.push(base);
   return base;
 }
 afterEach(async () => {
   vi.restoreAllMocks();
+  vi.mocked(spawn).mockClear();
   for (const d of roots.splice(0)) await fs.rm(d, { recursive: true, force: true });
 });
 
@@ -52,17 +69,20 @@ describe('selected-config-file setup', () => {
   it('reads one owned JSON config through C7 with exact cap', async () => {
     const base = await mkroot();
     const file = path.join(base, 'owned.json');
-    await fs.writeFile(file, '{"wonderdraftInstall":"/invented/wd-install","wonderdraftUserData":"/invented/wd-data","mapRoots":["/invented/maps-a"]}');
+    const expected = {
+      wonderdraftInstall: native('/invented/wd-install'),
+      wonderdraftUserData: native('/invented/wd-data'),
+      mapRoots: [native('/invented/maps-a')],
+    };
+    await fs.writeFile(file, JSON.stringify(expected));
     const spy = vi.spyOn(selectedFile, 'readSelectedDataFile');
     const cfg = await readSelectedConfigFile(file);
-    expect(cfg).toEqual({
-      wonderdraftInstall: '/invented/wd-install',
-      wonderdraftUserData: '/invented/wd-data',
-      mapRoots: ['/invented/maps-a'],
-    });
+    expect(cfg).toEqual(expected);
     expect(Object.isFrozen(cfg)).toBe(true);
     expect(spy).toHaveBeenCalledTimes(1);
     expect(spy).toHaveBeenCalledWith(file, CONFIG_LIMITS.maxBytes);
+    if (windows) expect(spawn).toHaveBeenCalledTimes(1);
+    else expect(spawn).not.toHaveBeenCalled();
   });
 
   it('maps malformed UTF-8 inside a known path string to SYNTAX with no cause', async () => {
@@ -92,9 +112,12 @@ describe('frozen parser behavior through composition', () => {
   it('reads real unicode config with frozen result', async () => {
     const base = await mkroot();
     const file = path.join(base, 'owned.json');
-    await fs.writeFile(file, '{"wonderdraftInstall":"/invented/caf\\u00e9-\\u00fc-\\u00df","mapRoots":["/invented/\\ud83d\\ude00-maps"]}');
+    const expected = { wonderdraftInstall: native('/invented/café-ü-ß'), mapRoots: [native('/invented/😀-maps')] };
+    // Keep the original escaped Unicode coverage, including a surrogate pair.
+    const escaped = JSON.stringify(expected).replace(/[^\x00-\x7f]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+    await fs.writeFile(file, escaped);
     const cfg = await readSelectedConfigFile(file);
-    expect(cfg).toEqual({ wonderdraftInstall: '/invented/café-ü-ß', mapRoots: ['/invented/😀-maps'] });
+    expect(cfg).toEqual(expected);
     expect(Object.isFrozen(cfg)).toBe(true);
     expect(Object.isFrozen(cfg.mapRoots)).toBe(true);
   });
@@ -157,13 +180,13 @@ describe('frozen parser behavior through composition', () => {
   it('accepts 64 map roots and rejects 65 with SHAPE', async () => {
     const base = await mkroot();
     const file = path.join(base, 'owned.json');
-    const ok = `{"mapRoots":[${Array(64).fill('"/invented/m"').join(',')}]}`;
+    const ok = JSON.stringify({ mapRoots: Array(64).fill(native('/invented/m')) });
     await fs.writeFile(file, ok);
     const cfg2 = await readSelectedConfigFile(file);
     expect(cfg2.mapRoots?.length).toBe(64);
     expect(Object.isFrozen(cfg2.mapRoots)).toBe(true);
-    expect(cfg2).toEqual({ mapRoots: Array(64).fill('/invented/m') });
-    const tooMany = `{"mapRoots":[${Array(65).fill('"/invented/m"').join(',')}]}`;
+    expect(cfg2).toEqual({ mapRoots: Array(64).fill(native('/invented/m')) });
+    const tooMany = JSON.stringify({ mapRoots: Array(65).fill(native('/invented/m')) });
     await fs.writeFile(file, tooMany);
     await expectConfigError(readSelectedConfigFile(file), 'SHAPE', 'mapRoots');
   });
@@ -197,11 +220,14 @@ describe('frozen parser behavior through composition', () => {
 
 describe('C7 failure passthrough (verify-pass of frozen reader)', () => {
   it.each(['leaf.PNG', 'code.gdc', 'x.js', 'x.JSON', 'x.json.bak', 'x.json/'])(
-    'propagates EXTENSION for unsupported suffix %s without decode',
+    'propagates host path/suffix refusal for %s without decode',
     async (suffix) => {
       const decodeSpy = vi.spyOn(assetJson, 'decodeAssetText');
       const parseSpy = vi.spyOn(configMod, 'parseConfig');
-      await expectSelectedError(readSelectedConfigFile(`/unused-${suffix}`), 'EXTENSION');
+      const open = vi.spyOn(fs, 'open');
+      await expectSelectedError(readSelectedConfigFile(native(`/unused-${suffix}`)), windows && suffix.endsWith('/') ? 'PATH' : 'EXTENSION');
+      expect(open).not.toHaveBeenCalled();
+      expect(spawn).not.toHaveBeenCalled();
       expect(decodeSpy).not.toHaveBeenCalled();
       expect(parseSpy).not.toHaveBeenCalled();
     },
@@ -216,16 +242,30 @@ describe('C7 failure passthrough (verify-pass of frozen reader)', () => {
     expect(parseSpy).not.toHaveBeenCalled();
   });
 
-  it('refuses leaf symlinks with PATH and leaves target unchanged', async () => {
+  it(windows ? 'refuses selected ancestor junctions with PATH before decoding' : 'refuses leaf symlinks with PATH and leaves target unchanged', async () => {
     const base = await mkroot();
-    const target = path.join(base, 'target.json');
-    await fs.writeFile(target, '{"wonderdraftInstall":"/invented/secret"}');
-    const link = path.join(base, 'leaf.json');
-    await fs.symlink(target, link);
+    const raw = JSON.stringify({ wonderdraftInstall: native('/invented/secret') });
+    let target = path.join(base, 'target.json');
+    let link = path.join(base, 'leaf.json');
+    if (windows) {
+      const outside = path.join(base, 'outside');
+      await fs.mkdir(outside);
+      target = path.join(outside, 'target.json');
+      await fs.writeFile(target, raw);
+      const junction = path.join(base, 'redirect');
+      await fs.symlink(outside, junction, 'junction');
+      link = path.join(junction, 'target.json');
+    } else {
+      await fs.writeFile(target, raw);
+      await fs.symlink(target, link);
+    }
+    expect(await fs.readFile(link, 'utf8')).toBe(raw);
     const decodeSpy = vi.spyOn(assetJson, 'decodeAssetText');
+    const parseSpy = vi.spyOn(configMod, 'parseConfig');
     await expectSelectedError(readSelectedConfigFile(link), 'PATH');
     expect(decodeSpy).not.toHaveBeenCalled();
-    expect(await fs.readFile(target, 'utf8')).toBe('{"wonderdraftInstall":"/invented/secret"}');
+    expect(parseSpy).not.toHaveBeenCalled();
+    expect(await fs.readFile(target, 'utf8')).toBe(raw);
   });
 
   it('refuses directories with TYPE', async () => {
@@ -235,7 +275,7 @@ describe('C7 failure passthrough (verify-pass of frozen reader)', () => {
     await expectSelectedError(readSelectedConfigFile(dir), 'TYPE');
   });
 
-  it('opens FIFOs nonblocking and rejects them with TYPE', async () => {
+  it.skipIf(process.platform !== 'linux')('opens FIFOs nonblocking and rejects them with TYPE', async () => {
     const base = await mkroot();
     const fifo = path.join(base, 'pipe.json');
     execFileSync('mkfifo', [fifo]);
@@ -252,7 +292,7 @@ describe('C7 failure passthrough (verify-pass of frozen reader)', () => {
 });
 
 describe('reader fault identity (by operation stage)', () => {
-  it.each(['PATH', 'EXTENSION', 'LIMIT', 'MISSING', 'TYPE', 'IO', 'CHANGED'] as const)(
+  it.each(['PATH', 'EXTENSION', 'LIMIT', 'MISSING', 'TYPE', 'IO', 'CHANGED', 'BUSY'] as const)(
     'propagates reader %s with exact same identity and zero decode/parse calls',
     async (code) => {
       const base = await mkroot();
@@ -349,7 +389,7 @@ describe('parser faults pass through outside the decode catch', () => {
 });
 
 describe('owned-handle gate and reread identity', () => {
-  it('holds decode until the owned handle really closes, then reports EBADF', async () => {
+  it.skipIf(windows)('holds decode until the owned handle really closes, then reports EBADF', async () => {
     const base = await mkroot();
     const file = path.join(base, 'owned.json');
     await fs.writeFile(file, '{}');
@@ -395,7 +435,8 @@ describe('owned-handle gate and reread identity', () => {
   it('returns fresh frozen roots across real rereads with no extra I/O', async () => {
     const base = await mkroot();
     const file = path.join(base, 'owned.json');
-    await fs.writeFile(file, '{"mapRoots":["/invented/m1","/invented/m2"]}');
+    const mapRoots = [native('/invented/m1'), native('/invented/m2')];
+    await fs.writeFile(file, JSON.stringify({ mapRoots }));
     const reader = vi.spyOn(selectedFile, 'readSelectedDataFile');
     const opener = vi.spyOn(fs, 'open');
     const first = await readSelectedConfigFile(file);
@@ -403,14 +444,20 @@ describe('owned-handle gate and reread identity', () => {
     expect(first).toEqual(second);
     expect(first).not.toBe(second);
     expect(first.mapRoots).not.toBe(second.mapRoots);
-    expect(first.mapRoots).toEqual(['/invented/m1', '/invented/m2']);
+    expect(first.mapRoots).toEqual(mapRoots);
     expect(Object.isFrozen(first)).toBe(true);
     expect(Object.isFrozen(first.mapRoots)).toBe(true);
     expect(Object.isFrozen(second.mapRoots)).toBe(true);
     expect(reader).toHaveBeenCalledTimes(2);
     expect(reader).toHaveBeenNthCalledWith(1, file, CONFIG_LIMITS.maxBytes);
     expect(reader).toHaveBeenNthCalledWith(2, file, CONFIG_LIMITS.maxBytes);
-    expect(opener).toHaveBeenCalledTimes(2);
+    if (windows) {
+      expect(opener).not.toHaveBeenCalled();
+      expect(spawn).toHaveBeenCalledTimes(2);
+    } else {
+      expect(opener).toHaveBeenCalledTimes(2);
+      expect(spawn).not.toHaveBeenCalled();
+    }
   });
 });
 
