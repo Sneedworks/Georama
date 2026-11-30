@@ -42,11 +42,20 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          electron="$(node -p "require('electron')")"
+          set -euo pipefail
+          # Electron can lazily download its binary and log to stdout on first
+          # require. Write the resolved path independently of any download logs.
+          path_file="$RUNNER_TEMP/georama-electron-path"
+          node -e 'require("node:fs").writeFileSync(process.argv[1], require("electron") + "\n")' "$path_file"
+          IFS= read -r electron < "$path_file"
+          test -x "$electron" || { echo "Electron executable missing: $electron" >&2; exit 1; }
           sandbox="$(dirname "$electron")/chrome-sandbox"
-          test -f "$sandbox"
+          test -f "$sandbox" || { echo "Electron sandbox helper missing: $sandbox" >&2; exit 1; }
           sudo chown root:root "$sandbox"
           sudo chmod 4755 "$sandbox"
+          stat -c 'Sandbox owner=%U:%G mode=%a' "$sandbox"
+          test "$(stat -c '%u:%g:%a' "$sandbox")" = '0:0:4755'
+          command -v xvfb-run
       - name: Linux unfiltered graphical boundary
         if: runner.os == 'Linux'
         shell: bash
