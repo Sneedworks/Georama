@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { decodePngRgba8 } from '../../src/core/assets/png-pixels.ts';
 import { ExportError, type ExportErrorCode } from '../../src/core/export/errors.ts';
 import { encodePngRgba8 } from '../../src/core/export/png.ts';
@@ -139,5 +139,33 @@ describe('encodePngRgba8 (card 1.10, Stage A)', () => {
       expect(sha256(out)).toBe(g.sha256);
       expect(Buffer.isBuffer(out)).toBe(true);
     }
+  });
+});
+
+describe('PNG export allocation contract', () => {
+  it('copies compressed bytes directly into the returned PNG, including offset input and partial final chunk', () => {
+    const rgba = fixture(17, 9);
+    const raw = new Uint8Array((17 * 4 + 1) * 9);
+    for (let y = 0; y < 9; y++) raw.set(rgba.subarray(y * 68, (y + 1) * 68), y * 69 + 1);
+    const compressed = deflateSync(raw);
+    const backing = new Uint8Array(compressed.length + 11);
+    backing.set(compressed, 5);
+    const payload = backing.subarray(5, 5 + compressed.length);
+    const targets: Uint8Array[] = [];
+    const original = Uint8Array.prototype.set;
+    const spy = vi.spyOn(Uint8Array.prototype, 'set').mockImplementation(function (
+      this: Uint8Array, source: ArrayLike<number>, offset?: number,
+    ) {
+      if (source instanceof Uint8Array && source.buffer === backing.buffer) targets.push(this);
+      original.call(this, source, offset);
+    });
+    let png: Uint8Array;
+    try {
+      png = encodePngRgba8(17, 9, rgba, () => payload, { idatChunkBytes: 7 });
+    } finally { spy.mockRestore(); }
+    expect(targets.length).toBe(Math.ceil(payload.length / 7));
+    expect(targets.every(target => target === png)).toBe(true);
+    expect(decodePngRgba8(png).rgba).toEqual(rgba);
+    expect(payload).toEqual(new Uint8Array(compressed));
   });
 });
