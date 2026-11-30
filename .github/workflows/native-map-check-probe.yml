@@ -1,0 +1,26 @@
+name: Native user-only map checker probe
+on:
+  push:
+    branches: ['verify/native-map-check-probe-v2']
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '50ce65549de7a46c50a2b7c50af46b4ca953aa4b'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: npx vitest run tests/unit/map-asset-check-portable.test.ts tests/unit/check-map-assets-cli-portable.test.ts
