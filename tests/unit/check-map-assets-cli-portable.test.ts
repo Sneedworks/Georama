@@ -19,7 +19,7 @@ describe('portable map checker CLI syntax only', () => {
     const r = await cli(['--help']);
     expect(r.exit).toBe(0);
     expect(r.stderr).toBe('');
-    expect(r.stdout.trim()).toBe('usage: node scripts/check-map-assets.ts --config <config-file> --map <map-file>');
+    expect(r.stdout?.trim()).toBe('usage: node scripts/check-map-assets.ts --config <config-file> --map <map-file>');
   });
   it.each([
     [], ['--config', 'missing.json'], ['--config', 'missing.json', '--map'],
