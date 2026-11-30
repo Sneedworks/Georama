@@ -1,0 +1,28 @@
+name: Native shared coverage acceptance
+on:
+  push:
+    branches: ['verify/native-shared-coverage-round3']
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '24daff0c28a177da87c3bb6f1c8651c8f4d1baeb'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: node --version
+      - run: git rev-parse HEAD
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: npx vitest run tests/unit/assets-user-store-portable.test.ts tests/unit/assets-open-portable.test.ts tests/unit/corpus-runner.test.ts tests/unit/launcher-display.test.ts tests/unit/assets-discovery-portable.test.ts tests/unit/map-asset-check-portable.test.ts tests/unit/check-map-assets-cli-portable.test.ts tests/unit/gl-runner-lifecycle.test.ts tests/unit/test-platform-suites.test.ts
