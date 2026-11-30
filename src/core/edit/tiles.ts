@@ -23,10 +23,24 @@ export function setTile(grid: TileGrid, index: number, bytes: Uint8Array | null)
   const tiles = storage.get(grid);
   // Not reachable through the declared API: a command only writes to the grid it was built from.
   if (tiles === undefined) throw new Error('setTile: unknown grid');
-  if (tiles instanceof Map) {
-    if (bytes === null) tiles.delete(index);
-    else tiles.set(index, bytes);
-  } else tiles[index] = bytes;
+  if (Array.isArray(tiles)) {
+    tiles[index] = bytes;
+  } else {
+    if (bytes === null) {
+      tiles.delete(index);
+      return;
+    }
+    tiles.set(index, bytes);
+    const count = Math.ceil(grid.width / TILE) * Math.ceil(grid.height / TILE);
+    // One-way promotion at 3.125% occupancy. Beyond this point a dense
+    // index is inexpensive relative to retained tile images, and avoids
+    // paying Map lookup/entry costs for every cell access on dense maps.
+    if (tiles.size >= Math.max(64, Math.ceil(count / 32))) {
+      const dense = new Array<Uint8Array | null>(count).fill(null);
+      for (const [i, tile] of tiles) dense[i] = tile;
+      storage.set(grid, dense);
+    }
+  }
 }
 
 export class TileGrid {
@@ -47,7 +61,7 @@ export class TileGrid {
   /** Bytes of tile `index` (row-major), or null when the tile is absent. */
   tileBytes(index: number): Uint8Array | null {
     const tiles = storage.get(this);
-    return (tiles instanceof Map ? tiles.get(index) : tiles?.[index]) ?? null;
+    return (Array.isArray(tiles) ? tiles[index] : tiles?.get(index)) ?? null;
   }
 
   /** The channel values of cell (x, y); zeros when its tile is absent. */

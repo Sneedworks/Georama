@@ -2,7 +2,7 @@
 // exist yet, so it fails at import with missing-module errors, as the detail expects.
 import { describe, expect, it, vi } from 'vitest';
 import type { Verdict } from '../../src/core/edit/command.ts';
-import { TILE, TileGrid } from '../../src/core/edit/tiles.ts';
+import { TILE, TileGrid, setTile, storedTileBytes } from '../../src/core/edit/tiles.ts';
 import { buildTileWrite, type CellWrite } from '../../src/core/edit/tile-command.ts';
 
 function must<T>(v: Verdict<T>): T {
@@ -89,5 +89,47 @@ describe('sparse large tile index', () => {
     expect(grid.tileBytes(16383)).toBeNull();
     command.apply();
     expect(grid.cellValue(16383,16383)[0]).toBe(7);
+  });
+});
+
+describe('adaptive sparse index promotion', () => {
+  it('retains the partial edge, snapshot independence and bytes on a large sparse index', () => {
+    const grid = new TileGrid(524287, 1, 1);
+    const tile = new Uint8Array(TILE*TILE).fill(3);
+    setTile(grid,4095,tile);
+    expect(storedTileBytes(grid)).toBe(tile.length);
+    const raster = grid.snapshot();
+    expect(raster.length).toBe(524287);
+    expect(raster[524159]).toBe(0);
+    expect(raster[524160]).toBe(3);
+    expect(raster[524286]).toBe(3);
+    raster[524286]=99;
+    expect(grid.cellValue(524286,0)[0]).toBe(3);
+    setTile(grid,4095,null);
+    expect(storedTileBytes(grid)).toBe(0);
+  });
+  it('promotes only after the occupancy threshold and keeps exact tile identities and history bytes', () => {
+    const grid = new TileGrid(8192,8192,1);
+    const tile = new Uint8Array(TILE*TILE).fill(9);
+    const original = Array.prototype.fill;
+    let dense = 0;
+    const spy = vi.spyOn(Array.prototype,'fill').mockImplementation(function(this: unknown[], value: unknown, start?: number, end?: number) {
+      if (this.length === 4096 && value === null) dense++;
+      return original.call(this,value,start,end);
+    });
+    try {
+      for(let i=0;i<127;i++)setTile(grid,i,tile);
+      expect(dense).toBe(0);
+      setTile(grid,127,tile);
+      expect(dense).toBe(1);
+      expect(grid.tileBytes(0)).toBe(tile);
+      expect(grid.tileBytes(127)).toBe(tile);
+      expect(storedTileBytes(grid)).toBe(128*tile.length);
+      setTile(grid,127,null);
+      expect(storedTileBytes(grid)).toBe(127*tile.length);
+      setTile(grid,4095,tile);
+      expect(grid.cellValue(8191,8191)[0]).toBe(9);
+      expect(dense).toBe(1);
+    } finally {spy.mockRestore();}
   });
 });
