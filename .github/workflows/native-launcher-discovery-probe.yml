@@ -1,0 +1,26 @@
+name: Native launcher and discovery probe
+on:
+  push:
+    branches: ['verify/native-launcher-discovery-probe']
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '81ca4254b03cd58ee7d1cc2c5ed9c8ba1d12099f'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx vitest run tests/unit/launcher-display.test.ts tests/unit/assets-discovery-portable.test.ts tests/unit/test-platform-suites.test.ts
+      - run: npm test
