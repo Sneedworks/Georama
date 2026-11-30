@@ -68,7 +68,6 @@ the host-aware policy does not implement or claim Windows PCK support.
 | `assets-theme-store-strength.test.ts` | Windows | Linux PCK-backed theme read admission and descriptor lifecycle |
 | `assets-theme-store.test.ts` | Windows | Linux PCK-backed theme metadata sources |
 | `check-map-assets-cli.test.ts` | Windows | XDG config, Unix selected paths and Linux asset checker backend |
-| `corpus-runner.test.ts` | Windows | POSIX symlink, FIFO and Unix corpus paths; pure verdicts extracted |
 | `gl-runner-lifecycle.test.ts` | Windows | POSIX signals and process termination conventions |
 | `launcher-display.test.ts` | Windows | Linux XDG/Wayland socket discovery and signal wiring |
 | `map-asset-check-strength.test.ts` | Windows | Linux selected-file/asset backend and XDG configuration |
@@ -149,3 +148,12 @@ shared composition tests verify decoding waits for the reader promise,
 including a real backend read. Windows `PATH` rather than `EXTENSION` is
 expected for noncanonical trailing separators/spaces. No production policy
 or reader code changes.
+
+The shared `corpus-runner.test.ts` exercises recursive discovery, sorting,
+deduplication and actual child-process round-trip checks on generated maps.
+Windows uses a real directory junction (with a filesystem-read positive
+control); file symlink creation skips only on Windows EPERM. POSIX filenames
+containing CR/LF and FIFO fixtures are individually host-limited. The existing
+colon-separated corpus-list parser is tested as a pure POSIX contract on both
+hosts; this does not add Windows drive-list syntax or production map support.
+The gate receives explicit root arrays/strings and reads only synthetic maps.
