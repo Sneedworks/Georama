@@ -58,7 +58,7 @@ the host-aware policy does not implement or claim Windows PCK support.
 | --- | --- | --- |
 | `assets-config-strength.test.ts` | Windows | Unix home/root discovery and symlink path-security fixtures |
 | `assets-config.test.ts` | Windows | XDG, `~/.wine`, Unix absolute roots and symlink discovery fixtures |
-| `assets-open.test.ts` | Windows | Linux `/proc/self/fd`, `O_NOFOLLOW`, and FIFO descriptor reads |
+| `assets-open.test.ts` | Windows | Linux `/proc/self/fd`, `O_NOFOLLOW`, and FIFO descriptor reads; public admission cases extracted |
 | `assets-pck-file-strength.test.ts` | Windows | POSIX descriptor lifetime, filesystem metadata and PCK snapshot identity |
 | `assets-pck-file.test.ts` | Windows | POSIX `O_NOFOLLOW` and FIFO descriptor behavior |
 | `assets-store-strength.test.ts` | Windows | Linux PCK and descriptor-backed asset-store behavior; pure options extracted |
@@ -149,3 +149,13 @@ shared composition tests verify decoding waits for the reader promise,
 including a real backend read. Windows `PATH` rather than `EXTENSION` is
 expected for noncanonical trailing separators/spaces. No production policy
 or reader code changes.
+
+The shared `assets-open-portable.test.ts` moves platform-independent asset
+reader admission, typed errors, cap/segment boundaries, allowed data suffixes,
+Unicode and literal percent names, and actual byte reads to both native hosts.
+The pre-I/O assertions observe Node open/realpath and helper spawn; the helper
+is required on Windows and its spawn wrapper calls the real process function.
+Linux-specific root symlink semantics, descriptor anchoring, FIFO, injected
+fstat/read/close faults and exact POSIX flag observations remain in
+`assets-open.test.ts`. Windows-specific junction/reparse and HANDLE races
+remain in their native suites. No native reader policy changes.
