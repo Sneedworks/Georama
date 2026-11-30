@@ -1,0 +1,26 @@
+name: Native shared coverage round 2 acceptance
+on:
+  push:
+    branches: ['verify/native-shared-coverage-round2']
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '6f8da575790ccea6be56e51a2f2d36a2f0ed4434'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: npx vitest run tests/unit/assets-user-store-portable.test.ts tests/unit/assets-open-portable.test.ts tests/unit/corpus-runner.test.ts
