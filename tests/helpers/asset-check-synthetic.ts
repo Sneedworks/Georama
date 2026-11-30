@@ -16,6 +16,8 @@ export interface AssetCheckSyntheticOptions {
   readonly groundTexture?: string;
   readonly frameTexture?: string;
   readonly omitUserPng?: boolean;
+  /** Only the user-symbol source is configured; do not construct a PCK. */
+  readonly userOnly?: boolean;
 }
 
 export interface AssetCheckFixture {
@@ -40,23 +42,26 @@ function getDict(dict: GdDict, key: string): GdDict {
 }
 
 export async function makeAssetCheckFixture(options: AssetCheckSyntheticOptions = {}): Promise<AssetCheckFixture> {
-  const base = await fs.mkdtemp(path.join(os.tmpdir(), 'georama-asset-check-'));
+  const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'georama-asset-check-'));
+  const base = options.userOnly ? await fs.realpath(scratch) : scratch;
   const cleanup = async (): Promise<void> => {
     await fs.rm(base, { recursive: true, force: true });
   };
   try {
     const installRoot = path.join(base, 'install');
     const userDataRoot = path.join(base, 'user');
-    await fs.mkdir(installRoot, { recursive: true });
     const png = makePng({ width: 2, height: 2 });
-    const archive = buildPck([
+    if (!options.userOnly) {
+      await fs.mkdir(installRoot, { recursive: true });
+      const archive = buildPck([
       { path: 'res://textures/water/SynthWater.wonderdraft_image', data: png },
       { path: 'res://textures/ground/SynthGround.wonderdraft_image', data: png },
       { path: 'res://textures/frames/SynthFrame.wonderdraft_image', data: png },
       { path: 'res://textures/paths/SynthPath.wonderdraft_image', data: png },
       { path: 'res://textures/borders/SynthBorder.wonderdraft_image', data: png },
     ]);
-    await fs.writeFile(path.join(installRoot, 'Wonderdraft.pck'), archive);
+      await fs.writeFile(path.join(installRoot, 'Wonderdraft.pck'), archive);
+    }
     if (options.omitUserPng !== true) {
       await fs.mkdir(path.join(userDataRoot, 'assets', 'synthetic-pack', 'trees'), { recursive: true });
       await fs.writeFile(path.join(userDataRoot, 'assets', 'synthetic-pack', 'trees', 'tree.png'), png);
@@ -92,7 +97,7 @@ export async function makeAssetCheckFixture(options: AssetCheckSyntheticOptions 
     const mapFile = path.join(base, 'map.wonderdraft_map');
     await fs.writeFile(mapFile, file);
     const configFile = path.join(base, 'config.json');
-    await fs.writeFile(configFile, JSON.stringify({ wonderdraftInstall: installRoot, wonderdraftUserData: userDataRoot }));
+    await fs.writeFile(configFile, JSON.stringify(options.userOnly ? { wonderdraftUserData: userDataRoot } : { wonderdraftInstall: installRoot, wonderdraftUserData: userDataRoot }));
     return { base, installRoot, userDataRoot, configFile, mapFile, cleanup };
   } catch (error) {
     await cleanup();

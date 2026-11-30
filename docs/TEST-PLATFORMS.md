@@ -149,3 +149,11 @@ shared composition tests verify decoding waits for the reader promise,
 including a real backend read. Windows `PATH` rather than `EXTENSION` is
 expected for noncanonical trailing separators/spaces. No production policy
 or reader code changes.
+
+The candidate shared `map-asset-check-portable.test.ts` configures both real
+Windows helpers and uses user-only synthetic maps with no PCK archive. It
+exercises the native selected-file/asset pipeline, valid/empty/unresolved
+report rows and phase/close orchestration. The original Linux archive-positive
+suite remains unchanged. The shared CLI syntax probe runs only help and usage
+cases; it does not claim Windows positive CLI support or bind helpers in the
+production CLI. No production code changes.
