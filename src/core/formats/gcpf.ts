@@ -184,8 +184,21 @@ export function fastlzDecompress(src: Uint8Array, srcStart: number, srcEnd: numb
         // apply to both source and destination within the supplied view.
         dst.copyWithin(op, ref, ref + count);
         op += count;
+      } else if (count >= 128) {
+        // A long overlapping match repeats a known prefix. Each native copy
+        // reads only already-produced bytes, then doubles the usable prefix.
+        // This is equivalent to sequential copying, including distance two.
+        const start = op;
+        const distance = op - ref;
+        let written = 0;
+        while (written < count) {
+          const n = Math.min(distance + written, count - written);
+          dst.copyWithin(start + written, ref, ref + n);
+          written += n;
+        }
+        op += count;
       } else {
-        // Overlapping references must observe bytes as they are written.
+        // Small overlapping references retain the sequential path.
         for (let k = 0; k < count; k++) dst[op++] = dst[ref++];
       }
     } else {
