@@ -49,7 +49,15 @@ export function placeFrame(frame: readonly FrameLabel[], resident: readonly Atla
   }
   const live: number[] = [];
   for (let i = 0; i < frame.length; i++) if (status[i] === 'drawn') live.push(i);
-  const needed = uniqueByKey(live.flatMap((i) => frame[i].items));
+  const needed: AtlasItem[] = [];
+  const neededKeys = new Set<string>();
+  for (const i of live) {
+    for (const it of frame[i].items) {
+      if (neededKeys.has(it.key)) continue;
+      neededKeys.add(it.key);
+      needed.push(it);
+    }
+  }
 
   let cleared = false;
   let state: AtlasItem[] = uniqueByKey(resident);
@@ -66,12 +74,20 @@ export function placeFrame(frame: readonly FrameLabel[], resident: readonly Atla
         state = needed;
       } else {
         // Step 4: greedy in frame order from empty; a label that does not fit at its turn is dropped whole.
-        let accepted: AtlasItem[] = [];
+        const accepted: AtlasItem[] = [];
+        const acceptedKeys = new Set<string>();
         for (const i of live) {
-          const attempt = uniqueByKey([...accepted, ...frame[i].items]);
-          if (pack(attempt)) {
-            accepted = attempt;
-          } else {
+          // Preserve first occurrences and roll back only the new suffix.
+          // packAtlas reads but does not mutate its input.
+          const before = accepted.length;
+          for (const it of frame[i].items) {
+            if (acceptedKeys.has(it.key)) continue;
+            acceptedKeys.add(it.key);
+            accepted.push(it);
+          }
+          if (!pack(accepted)) {
+            for (let j = before; j < accepted.length; j++) acceptedKeys.delete(accepted[j].key);
+            accepted.length = before;
             status[i] = 'no-fit-after-clear';
           }
         }
