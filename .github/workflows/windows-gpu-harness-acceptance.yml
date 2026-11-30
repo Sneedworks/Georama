@@ -1,0 +1,38 @@
+name: Experimental Windows GPU harness acceptance
+
+on:
+  push:
+    branches: ['test/windows-real-map-firstlight']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  harness:
+    name: Synthetic harness contracts on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: npx vitest run tests/unit/windows-e2e-reliability.test.ts
+      - name: Native Windows startup and cleanup (not a GPU capability gate)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          node tests/e2e/windows-gpu-harness-smoke.mjs
+          $exit = $LASTEXITCODE
+          Write-Host "Windows harness runner exit=$exit"
+          if ($exit -ne 0) { exit $exit }
+# Hosted smoke is not physical GPU verification, a release gate, or a process-containment proof.

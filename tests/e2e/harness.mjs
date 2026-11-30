@@ -133,6 +133,10 @@ async function processGroupGone(pgid, timeoutMs) {
  * Returns { child, temporaryDirectory, connections, shutdown }.
  */
 export async function launchApp() {
+  if (process.platform === 'win32') {
+    const { launchWindowsApp } = await import('./windows-gpu-harness.mjs');
+    return launchWindowsApp(root, freePort);
+  }
   const rendererPort = await freePort();
   const temporaryDirectory = await mkdtemp(path.join(os.tmpdir(), 'georama-e2e-'));
   const connections = [];
