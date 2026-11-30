@@ -1,0 +1,25 @@
+name: Native GL lifecycle orchestration probe
+on:
+  push:
+    branches: ['verify/native-gl-lifecycle-probe']
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '959f680d5c1ab1f6d7bbc8b0af1f486cded29203'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx vitest run tests/unit/gl-runner-lifecycle.test.ts tests/unit/test-platform-suites.test.ts
