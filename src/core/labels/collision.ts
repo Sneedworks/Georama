@@ -23,18 +23,28 @@ function buildAcceptedGrid(extents: readonly Extents[], accepted: readonly numbe
     maxX = Math.max(maxX, e.right); maxY = Math.max(maxY, e.bottom);
   }
   const spanX = maxX / 2 - minX / 2, spanY = maxY / 2 - minY / 2;
-  const bin = (value: number, min: number, span: number): number =>
-    span === 0 ? 0 : Math.max(0, Math.min(GRID_SIDE - 1, Math.floor(((value / 2 - min / 2) / span) * GRID_SIDE)));
+  // Avoid replicating long stripe-like boxes across a nearly useless axis.
+  // Choose dimensions once from the already validated bounds; correctness
+  // is independent of grid resolution.
+  let wide = 0, tall = 0;
+  for (const e of extents) {
+    if (e.right / 2 - e.x / 2 >= spanX / 2) wide++;
+    if (e.bottom / 2 - e.y / 2 >= spanY / 2) tall++;
+  }
+  const columns = wide * 4 >= extents.length * 3 ? 1 : GRID_SIDE;
+  const rows = tall * 4 >= extents.length * 3 ? 1 : GRID_SIDE;
+  const bin = (value: number, min: number, span: number, side: number): number =>
+    span === 0 || side === 1 ? 0 : Math.max(0, Math.min(side - 1, Math.floor(((value / 2 - min / 2) / span) * side)));
   const bins = new Uint8Array(extents.length * 4);
   const large = new Uint8Array(extents.length);
   for (let i = 0; i < extents.length; i++) {
     const e = extents[i], k = 4 * i;
-    const x0 = bin(e.x, minX, spanX), x1 = bin(e.right, minX, spanX);
-    const y0 = bin(e.y, minY, spanY), y1 = bin(e.bottom, minY, spanY);
+    const x0 = bin(e.x, minX, spanX, columns), x1 = bin(e.right, minX, spanX, columns);
+    const y0 = bin(e.y, minY, spanY, rows), y1 = bin(e.bottom, minY, spanY, rows);
     bins[k] = x0; bins[k + 1] = x1; bins[k + 2] = y0; bins[k + 3] = y1;
     if ((x1 - x0 + 1) * (y1 - y0 + 1) > MAX_BUCKETS_PER_BOX) large[i] = 1;
   }
-  const buckets: Array<number[] | undefined> = new Array(GRID_SIDE * GRID_SIDE);
+  const buckets: Array<number[] | undefined> = new Array(columns * rows);
   const overflow: number[] = [];
   const seen = new Uint16Array(extents.length);
   function accept(i: number): void {
@@ -42,7 +52,7 @@ function buildAcceptedGrid(extents: readonly Extents[], accepted: readonly numbe
     const k = 4 * i;
     for (let y = bins[k + 2]; y <= bins[k + 3]; y++) {
       for (let x = bins[k]; x <= bins[k + 1]; x++) {
-        const cell = y * GRID_SIDE + x;
+        const cell = y * columns + x;
         (buckets[cell] ??= []).push(i);
       }
     }
@@ -59,7 +69,7 @@ function buildAcceptedGrid(extents: readonly Extents[], accepted: readonly numbe
     const k = 4 * i, stamp = i + 1; // MAX_BOXES = 4096, fits in Uint16
     for (let y = bins[k + 2]; y <= bins[k + 3]; y++) {
       for (let x = bins[k]; x <= bins[k + 1]; x++) {
-        const bucket = buckets[y * GRID_SIDE + x];
+        const bucket = buckets[y * columns + x];
         if (!bucket) continue;
         for (const j of bucket) {
           if (seen[j] === stamp) continue;
