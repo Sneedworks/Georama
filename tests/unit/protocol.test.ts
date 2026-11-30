@@ -9,15 +9,42 @@ vi.mock('node:fs/promises', async original => { const actual = await original<ty
 import { handleAppRequest, MAX_UI_ASSET_BYTES, MAX_IN_FLIGHT_BYTES, MAX_IN_FLIGHT_READS, createReadBudget, readBoundedBytes, type ReadBudget } from '../../electron/protocol.ts';
 import { buildCsp } from '../../electron/security.ts';
 let temp: string, root: string;
+const windows = process.platform === 'win32';
+const insideUrl = windows ? '/inside-link/index.html' : '/inside.html';
+const escapeUrl = windows ? '/escape/outside.txt' : '/escape';
+const siblingUrl = windows ? '/sibling/outside.txt' : '/sibling';
 const get = (pathname: string, method = 'GET', headers = {}) => handleAppRequest({url: 'georama://app' + pathname, method, headers: new Headers(headers)}, root);
 beforeAll(async () => {
   temp = await fs.mkdtemp(path.join(os.tmpdir(), 'georama-protocol-')); root = path.join(temp, 'renderer');
   await fs.mkdir(root); await fs.mkdir(root + '-other');
   for (const [name, value] of Object.entries({'index.html': '<!doctype html>control', 'a.js': 'postMessage(1)', 'a.mjs': 'postMessage(2)', 'a.css': 'body{}', 'a.json': '{}', 'a.svg': '<svg></svg>', 'a.png': 'png', 'a.jpg': 'jpg', 'a.webp': 'webp', 'a.woff2': 'font', 'a.ttf': 'ttf', 'a.wasm': 'wasm', 'a.map': '{}', 'a.xyz': 'xyz', 'noext': 'noext', 'café.txt': 'composed', 'café.txt': 'decomposed'})) await fs.writeFile(path.join(root, name), value);
   await fs.writeFile(path.join(temp, 'outside.txt'), 'outside'); await fs.writeFile(path.join(root + '-other', 'outside.txt'), 'outside');
-  await fs.symlink(path.join(root, 'index.html'), path.join(root, 'inside.html'));
-  await fs.symlink(path.join(temp, 'outside.txt'), path.join(root, 'escape'));
-  await fs.symlink(path.join(root + '-other', 'outside.txt'), path.join(root, 'sibling'));
+  if (windows) {
+    // NTFS directory junctions exercise realpath containment without requiring
+    // Developer Mode or SeCreateSymbolicLinkPrivilege. Keep the original
+    // file-symlink fixtures on Linux, including the sibling-prefix check.
+    const inside = path.join(root, 'inside-target');
+    const outside = path.join(temp, 'outside-directory');
+    await fs.mkdir(inside);
+    await fs.mkdir(outside);
+    await fs.writeFile(path.join(inside, 'index.html'), '<!doctype html>control');
+    await fs.writeFile(path.join(outside, 'outside.txt'), 'outside');
+    await fs.symlink(inside, path.join(root, 'inside-link'), 'junction');
+    await fs.symlink(outside, path.join(root, 'escape'), 'junction');
+    await fs.symlink(root + '-other', path.join(root, 'sibling'), 'junction');
+    // Positive controls: all three links really resolve and expose the
+    // expected fixture bytes to ordinary filesystem reads.
+    expect(await fs.realpath(path.join(root, 'inside-link', 'index.html'))).toBe(await fs.realpath(path.join(inside, 'index.html')));
+    expect(await fs.realpath(path.join(root, 'escape', 'outside.txt'))).toBe(await fs.realpath(path.join(outside, 'outside.txt')));
+    expect(await fs.realpath(path.join(root, 'sibling', 'outside.txt'))).toBe(await fs.realpath(path.join(root + '-other', 'outside.txt')));
+    expect(await fs.readFile(path.join(root, 'inside-link', 'index.html'), 'utf8')).toBe('<!doctype html>control');
+    expect(await fs.readFile(path.join(root, 'escape', 'outside.txt'), 'utf8')).toBe('outside');
+    expect(await fs.readFile(path.join(root, 'sibling', 'outside.txt'), 'utf8')).toBe('outside');
+  } else {
+    await fs.symlink(path.join(root, 'index.html'), path.join(root, 'inside.html'));
+    await fs.symlink(path.join(temp, 'outside.txt'), path.join(root, 'escape'));
+    await fs.symlink(path.join(root + '-other', 'outside.txt'), path.join(root, 'sibling'));
+  }
   await fs.writeFile(path.join(root, 'large.png'), ''); await fs.truncate(path.join(root, 'large.png'), 16 * 1024 * 1024 + 1);
 });
 afterAll(async () => fs.rm(temp, {recursive: true, force: true}));
@@ -34,7 +61,7 @@ describe('bounded UI protocol core', () => {
   });
   it.each(['.js', '.css', '.json', '.png', '.woff2'])('sends the identical CSP for %s', async ext => { const response = await get('/a' + ext); expect(response.status).toBe(200); await headersOn(response); });
   it('ignores Range deliberately and serves the full representation', async () => { const r = await get('/index.html', 'GET', {Range: 'bytes=0-3'}); expect(r.status).toBe(200); expect(await r.text()).toBe('<!doctype html>control'); await headersOn(r); });
-  it.each([['/index.html', 'POST', 405], ['/missing', 'GET', 404], ['/escape', 'GET', 403], ['/sibling', 'GET', 403], ['/large.png', 'GET', 413]] as const)('returns a path-free error for %s %s', async (url, method, status) => {
+  it.each([['/index.html', 'POST', 405], ['/missing', 'GET', 404], [escapeUrl, 'GET', 403], [siblingUrl, 'GET', 403], ['/large.png', 'GET', 413]] as const)('returns a path-free error for %s %s', async (url, method, status) => {
     const r = await get(url, method); expect(r.status).toBe(status); expect(await r.text()).toBe(''); await headersOn(r); if (status === 405) expect(r.headers.get('allow')).toBe('GET, HEAD');
   });
   it('caps UI files at 16 MiB before any body read', async () => { expect(MAX_UI_ASSET_BYTES).toBe(16 * 1024 * 1024); const reads = spyNextOpenReads(); expect((await get('/large.png')).status).toBe(413); expect(reads()).toBe(0); });
@@ -115,16 +142,42 @@ describe('bounded UI protocol core', () => {
     const r = await get(url, 'HEAD');
     expect(r.status).toBe(200); expect(r.headers.get('content-type')).toBe(type);
   });
-  it('allows an in-root symlink', async () => { const r = await get('/inside.html'); expect(r.status).toBe(200); expect(await r.text()).toBe('<!doctype html>control'); });
+  it(windows ? 'allows an in-root directory junction' : 'allows an in-root symlink', async () => { const r = await get(insideUrl); expect(r.status).toBe(200); expect(await r.text()).toBe('<!doctype html>control'); });
   it.each(['/..%2foutside', '/%2e%2e%5coutside', '/a%2f..%2findex.html', '/%252e%252e%252foutside', '/%00index.html', '/a\\b', '/%5cindex.html', '/%E0%A4%A'])('rejects traversal or ambiguity %s', async url => { const r = await get(url); expect(r.status).toBe(400); expect(await r.text()).toBe(''); await headersOn(r); });
   it.each(['/../outside', '/%2e%2e/outside'])('URL parsing removes dot segments from %s before the handler sees it, so it cannot leave the root', async url => {
     expect(new URL('georama://app' + url).pathname).toBe('/outside');
     const r = await get(url); expect(r.status).toBe(404); expect(await r.text()).toBe(''); await headersOn(r);
   });
   it('retains decoded separators that are not traversal (existing semantics)', async () => { expect((await get('/%2findex.html')).status).toBe(200); expect((await get('/%252findex.html')).status).toBe(400); });
-  it('preserves Linux Unicode, case, trailing dot and trailing separator semantics', async () => {
-    for (const [url, body] of [['/caf%C3%A9.txt', 'composed'], ['/cafe%CC%81.txt', 'decomposed']]) expect(await (await get(url!)).text()).toBe(body);
-    expect((await get('/INDEX.HTML')).status).toBe(404); expect((await get('/index.html.')).status).toBe(404); expect((await get('/index.html/')).status).toBe(200);
+  it('preserves host Unicode, case, trailing dot and trailing separator semantics', async () => {
+    for (const [url, body] of [['/caf%C3%A9.txt', 'composed'], ['/cafe%CC%81.txt', 'decomposed']]) {
+      const r = await get(url!);
+      expect(r.status).toBe(200);
+      expect(await r.text()).toBe(body);
+    }
+    for (const alias of ['INDEX.HTML', 'index.html.']) {
+      let expected = 404;
+      if (windows) {
+        // Case/trailing-dot handling depends on the actual volume and Win32
+        // pathname resolution. A resolved alias must be the same trusted file.
+        let canonical: string | undefined;
+        try { canonical = await fs.realpath(path.join(root, alias)); }
+        catch (error) {
+          if (!['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+        }
+        if (canonical !== undefined) {
+          expect(canonical).toBe(await fs.realpath(path.join(root, 'index.html')));
+          expected = 200;
+        }
+      }
+      const r = await get('/' + alias);
+      expect(r.status).toBe(expected);
+      expect(await r.text()).toBe(expected === 200 ? '<!doctype html>control' : '');
+      await headersOn(r);
+    }
+    const trailing = await get('/index.html/');
+    expect(trailing.status).toBe(200);
+    expect(await trailing.text()).toBe('<!doctype html>control');
   });
   it.each(['/' + 'x'.repeat(4100), '/' + Array(6).fill('a'.repeat(200)).join('/'), '/' + 'é'.repeat(128)])('bounds raw URL, decoded path or UTF-8 segment length before filesystem work', async url => { const r = await get(url); expect(r.status).toBe(414); expect(await r.text()).toBe(''); expect(fs.realpath).not.toHaveBeenCalled(); expect(fs.open).not.toHaveBeenCalled(); await headersOn(r); });
   it('bounds the raw URL on its own: a long query on a short path is 414 before any filesystem work', async () => {
@@ -228,7 +281,7 @@ describe('descriptor-bound bounded reads (issue #5 C)', () => {
   });
 });
 
-describe.skipIf(process.platform === 'win32')('non-regular files (issue #5 B stall part)', () => {
+describe.skipIf(process.platform !== 'linux')('non-regular files (issue #5 B stall part)', () => {
   it('refuses a FIFO quickly instead of blocking', async () => {
     const fifoRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'georama-protocol-fifo-'));
     try {

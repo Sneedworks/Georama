@@ -1,0 +1,65 @@
+name: Experimental native boundary acceptance
+
+on:
+  push:
+    branches: ['test/windows-boundary-suite']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  boundary:
+    name: Native boundary and units on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: npx vitest run tests/unit/boundary-windows.test.ts tests/unit/boundary-media-permission.test.ts tests/unit/windows-e2e-reliability.test.ts
+      - run: node --check tests/e2e/boundary.mjs
+      - name: Windows unfiltered boundary and observed cleanup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Remove-Item Env:BOUNDARY_ONLY -ErrorAction SilentlyContinue
+          node tests/e2e/boundary.mjs | Tee-Object -FilePath boundary.log
+          $exit = $LASTEXITCODE
+          Write-Host "Boundary runner exit=$exit"
+          if ($exit -ne 0) { exit $exit }
+          if (-not (Select-String -Path boundary.log -SimpleMatch 'BOUNDARY {"PASS":105,"FAIL":0,"ACCEPTED":0}' -Quiet)) { throw 'Expected unfiltered 105/0/0 boundary result' }
+      - name: Configure Electron sandbox on disposable Linux runner
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          electron="$(node -p "require('electron')")"
+          sandbox="$(dirname "$electron")/chrome-sandbox"
+          test -f "$sandbox"
+          sudo chown root:root "$sandbox"
+          sudo chmod 4755 "$sandbox"
+      - name: Linux unfiltered graphical boundary
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset BOUNDARY_ONLY
+          xvfb-run -a node tests/e2e/boundary.mjs | tee boundary.log
+          grep -F 'BOUNDARY {"PASS":105,"FAIL":0,"ACCEPTED":0}' boundary.log
+      - name: Linux graphical smoke and three-signal cleanup
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          xvfb-run -a node tests/e2e/smoke.mjs
+          xvfb-run -a node tests/e2e/cleanup.mjs
+# No sandbox-disabling flag, accepted-risk expansion, self-hosted runner or artifact publication.

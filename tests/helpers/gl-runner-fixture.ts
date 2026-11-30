@@ -137,6 +137,10 @@ function passReport() {
     'sdf: 8x8 checkerboard',
     'sdf: 64x48 seeded',
     'sdf: refusals and limits',
+    'grade: GPU bytes equal gradeRgba8 on the fixed vectors',
+    'coast: band bytes equal the CPU reference',
+    'paths: index table and layer equal the CPU reference',
+    'borders: outline layer equals the CPU reference',
   ];
   return {
     renderer: 'STUB',
