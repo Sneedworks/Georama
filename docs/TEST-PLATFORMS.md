@@ -70,7 +70,6 @@ the host-aware policy does not implement or claim Windows PCK support.
 | `check-map-assets-cli.test.ts` | Windows | XDG config, Unix selected paths and Linux asset checker backend |
 | `corpus-runner.test.ts` | Windows | POSIX symlink, FIFO and Unix corpus paths; pure verdicts extracted |
 | `gl-runner-lifecycle.test.ts` | Windows | POSIX signals and process termination conventions |
-| `launcher-display.test.ts` | Windows | Linux XDG/Wayland socket discovery and signal wiring |
 | `map-asset-check-strength.test.ts` | Windows | Linux selected-file/asset backend and XDG configuration |
 | `map-asset-check.test.ts` | Windows | Linux asset-check integration through selected file and PCK backends |
 | `selected-data-file-strength.test.ts` | Windows | POSIX `O_NOFOLLOW` and selected-map close semantics |
@@ -149,3 +148,13 @@ shared composition tests verify decoding waits for the reader promise,
 including a real backend read. Windows `PATH` rather than `EXTENSION` is
 expected for noncanonical trailing separators/spaces. No production policy
 or reader code changes.
+
+The `launcher-display.test.ts` suite uses a simulated Linux socket filesystem
+with explicit POSIX paths even on Windows, and a mocked spawn for actual
+launcher wiring. The native launcher chooses its own platform signal list.
+These are unit tests, not evidence of Wayland or real signal delivery on Windows.
+The shared `assets-discovery-portable.test.ts` uses temporary native paths and
+real stat calls for explicit/conventional discovery, with host-specific
+configuration location and a Windows negative scan control. Linux Wine and
+bounded mount-traversal tests remain in their original suites. Discovery of a
+PCK filename is not permission to read the archive or Windows PCK support.
