@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -10,10 +10,10 @@ import { makeSyntheticRoot } from '../helpers/wd-synthetic.ts';
 
 let dir = '';
 beforeEach(async () => {
-  dir = await mkdtemp(join(process.env['TMPDIR'] ?? tmpdir(), 'georama-corpus-test-'));
+  dir = await mkdtemp(join(tmpdir(), 'georama-corpus-test-'));
 });
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true });
+  await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
 });
 
 function validMap(): Uint8Array {
@@ -32,22 +32,38 @@ describe('findMapFiles', () => {
     expect(found).toEqual([join(dir, 'a.WONDERDRAFT_MAP'), join(dir, 'b', 'deep', 'm.wonderdraft_map'), join(dir, 'z.wonderdraft_map')]);
   });
 
-  it('does not follow symbolic links, to files or to folders', async () => {
+  it('does not follow directory links (native junctions on Windows)', async () => {
     await mkdir(join(dir, 'real'));
     await writeFile(join(dir, 'real', 'm.wonderdraft_map'), 'x');
-    await symlink(join(dir, 'real'), join(dir, 'linked-folder'));
-    await symlink(join(dir, 'real', 'm.wonderdraft_map'), join(dir, 'linked-file.wonderdraft_map'));
+    await symlink(join(dir, 'real'), join(dir, 'linked-folder'), process.platform === 'win32' ? 'junction' : 'dir');
+    // Positive control: the alias is traversable by ordinary filesystem IO.
+    expect(await readFile(join(dir, 'linked-folder', 'm.wonderdraft_map'), 'utf8')).toBe('x');
     expect(await findMapFiles(dir)).toEqual([join(dir, 'real', 'm.wonderdraft_map')]);
   });
 
-  it('skips names that could break a one-path-per-line list', async () => {
+  it('does not follow file symbolic links where the host permits creating them', async ({ skip }) => {
+    await writeFile(join(dir, 'real.wonderdraft_map'), 'x');
+    try {
+      await symlink(join(dir, 'real.wonderdraft_map'), join(dir, 'linked-file.wonderdraft_map'), 'file');
+    } catch (error) {
+      if (process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM') {
+        skip(true, 'Windows runner does not permit file symlink creation (EPERM)');
+        return;
+      }
+      throw error;
+    }
+    expect(await readFile(join(dir, 'linked-file.wonderdraft_map'), 'utf8')).toBe('x');
+    expect(await findMapFiles(dir)).toEqual([join(dir, 'real.wonderdraft_map')]);
+  });
+
+  it.skipIf(process.platform === 'win32')('skips names that could break a one-path-per-line list', async () => {
     await writeFile(join(dir, 'ok.wonderdraft_map'), 'x');
     await writeFile(join(dir, 'bad\nname.wonderdraft_map'), 'x');
     await writeFile(join(dir, 'bad\rname.wonderdraft_map'), 'x');
     expect(await findMapFiles(dir)).toEqual([join(dir, 'ok.wonderdraft_map')]);
   });
 
-  it('lists only regular files: a pipe named like a map would hang the gate, so it is left out', async () => {
+  it.skipIf(process.platform !== 'linux')('lists only regular files: a pipe named like a map would hang the gate, so it is left out', async () => {
     await writeFile(join(dir, 'real.wonderdraft_map'), 'x');
     execFileSync('mkfifo', [join(dir, 'pipe.wonderdraft_map')]);
     expect(await findMapFiles(dir)).toEqual([join(dir, 'real.wonderdraft_map')]);
@@ -74,7 +90,7 @@ describe('findMapFiles', () => {
 });
 
 describe('parseMapRoots', () => {
-  it('splits a PATH-style list, keeps spaces inside names and drops empty parts', () => {
+  it('splits the existing colon-separated POSIX corpus list, keeps spaces inside names and drops empty parts', () => {
     expect(parseMapRoots(undefined)).toEqual([]);
     expect(parseMapRoots('')).toEqual([]);
     expect(parseMapRoots('/a/b')).toEqual(['/a/b']);

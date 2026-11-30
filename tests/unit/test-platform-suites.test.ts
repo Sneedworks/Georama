@@ -50,6 +50,14 @@ describe('unit test platform selection', () => {
         'tests/unit/assets-store-options-portable.test.ts',
         'tests/unit/windows-selected-bridge.test.ts',
         'tests/unit/windows-asset-packaged-path.test.ts',
+        'tests/unit/assets-user-store-portable.test.ts',
+        'tests/unit/assets-open-portable.test.ts',
+        'tests/unit/corpus-runner.test.ts',
+        'tests/unit/launcher-display.test.ts',
+        'tests/unit/assets-discovery-portable.test.ts',
+        'tests/unit/map-asset-check-portable.test.ts',
+        'tests/unit/check-map-assets-cli-portable.test.ts',
+        'tests/unit/gl-runner-lifecycle.test.ts',
       ]) {
         expect(excluded.has(shared), `${platform}: ${shared}`).toBe(false);
       }

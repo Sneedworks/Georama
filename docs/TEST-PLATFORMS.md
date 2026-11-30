@@ -7,7 +7,7 @@
 | Host | Runs | Does not run |
 | --- | --- | --- |
 | Linux | Shared tests and Linux descriptor/file-system contracts | Windows-native selected-file, EXE reader, and junction-race tests |
-| Windows | Shared tests and Windows-native selected-file, EXE reader, and junction-race tests | Linux descriptor/file-system and POSIX process/socket suites |
+| Windows | Shared tests and Windows-native selected-file, EXE reader, and junction-race tests | Linux descriptor/file-system and individual POSIX-only process cases |
 | Other | Shared tests | Both host-specific sets (no native reader backend verified) |
 
 The test-runner serializes test **files** on every host because legacy
@@ -45,9 +45,9 @@ affect the corpus gate (`npm run corpus`), the GPU gate, or focused
 
 ## Deliberate limitations and review policy
 
-These exceptions are **file-granular**; they do not permit silently ignoring
+The exclusion lists are **file-granular**; they do not permit silently ignoring
 failing Windows tests. Some excluded files still have shared assertions; the
-five portable suites below recover explicit cross-platform coverage. A new
+portable suites below recover explicit cross-platform coverage. A new
 exclusion requires an actual platform assumption, not merely a CI failure.
 The Linux `/proc/self/fd` PCK archive reader is not implemented on Windows;
 the host-aware policy does not implement or claim Windows PCK support.
@@ -58,19 +58,16 @@ the host-aware policy does not implement or claim Windows PCK support.
 | --- | --- | --- |
 | `assets-config-strength.test.ts` | Windows | Unix home/root discovery and symlink path-security fixtures |
 | `assets-config.test.ts` | Windows | XDG, `~/.wine`, Unix absolute roots and symlink discovery fixtures |
-| `assets-open.test.ts` | Windows | Linux `/proc/self/fd`, `O_NOFOLLOW`, and FIFO descriptor reads |
+| `assets-open.test.ts` | Windows | Linux `/proc/self/fd`, `O_NOFOLLOW`, and FIFO descriptor reads; public admission cases extracted |
 | `assets-pck-file-strength.test.ts` | Windows | POSIX descriptor lifetime, filesystem metadata and PCK snapshot identity |
 | `assets-pck-file.test.ts` | Windows | POSIX `O_NOFOLLOW` and FIFO descriptor behavior |
 | `assets-store-strength.test.ts` | Windows | Linux PCK and descriptor-backed asset-store behavior; pure options extracted |
-| `assets-store.test.ts` | Windows | Linux `/proc/self/fd` and FIFO-backed store sessions |
+| `assets-store.test.ts` | Windows | Linux `/proc/self/fd` and FIFO-backed store sessions; user-only contracts extracted |
 | `assets-symbol-store-strength.test.ts` | Windows | Linux PCK-backed symbol metadata and descriptor concurrency |
-| `assets-symbol-store.test.ts` | Windows | Linux PCK descriptor and metadata source semantics |
-| `assets-theme-store-strength.test.ts` | Windows | Linux PCK-backed theme read admission and descriptor lifecycle |
-| `assets-theme-store.test.ts` | Windows | Linux PCK-backed theme metadata sources |
+| `assets-symbol-store.test.ts` | Windows | Linux PCK descriptor and metadata source semantics; user-only contracts extracted |
+| `assets-theme-store-strength.test.ts` | Windows | Linux user-theme admission with injected POSIX FileHandle.read gating |
+| `assets-theme-store.test.ts` | Windows | Linux PCK-backed theme metadata sources and descriptor concurrency; user-only contracts extracted |
 | `check-map-assets-cli.test.ts` | Windows | XDG config, Unix selected paths and Linux asset checker backend |
-| `corpus-runner.test.ts` | Windows | POSIX symlink, FIFO and Unix corpus paths; pure verdicts extracted |
-| `gl-runner-lifecycle.test.ts` | Windows | POSIX signals and process termination conventions |
-| `launcher-display.test.ts` | Windows | Linux XDG/Wayland socket discovery and signal wiring |
 | `map-asset-check-strength.test.ts` | Windows | Linux selected-file/asset backend and XDG configuration |
 | `map-asset-check.test.ts` | Windows | Linux asset-check integration through selected file and PCK backends |
 | `selected-data-file-strength.test.ts` | Windows | POSIX `O_NOFOLLOW` and selected-map close semantics |
@@ -102,7 +99,7 @@ file to a host-specific exclusion after reviewing and documenting its actual
 platform assumptions. Do not skip failing cross-platform regressions.
 
 The shared `network.test.ts` mocks Electron's unused `session` export, and the
-Linux launcher wiring unit test points Electron package resolution at a fake
+launcher wiring unit test points Electron package resolution at a fake
 distribution while its child-process spawn is mocked. Neither unit test needs
 to download or execute the Electron runtime; actual Electron startup remains
 in the separate E2E/packaged gates.
@@ -137,7 +134,7 @@ Linux; the existing Linux descriptor injection, sparse hard-cap, FIFO, exact
 backing-buffer and snapshot/close tests remain host-specific. Windows returned
 views may use pooled Buffer backing storage, so independent visible regions,
 not exact underlying ArrayBuffer size, are the cross-host contract. The
-remaining asset reader suites are candidates for further coverage.
+remaining asset reader cases are split below by backend.
 
 Both `selected-config-file.test.ts` and `selected-config-file-strength.test.ts`
 now run on both native hosts through their actual selected-data backends.
@@ -149,3 +146,57 @@ shared composition tests verify decoding waits for the reader promise,
 including a real backend read. Windows `PATH` rather than `EXTENSION` is
 expected for noncanonical trailing separators/spaces. No production policy
 or reader code changes.
+
+The shared `assets-user-store-portable.test.ts` moves 29 existing user-only image,
+symbol metadata and theme metadata cases from the three Linux-only store files.
+On Windows it configures and requires the compiled native asset helper; on Linux
+it uses the held-descriptor reader. Canonical temporary paths avoid inherited
+TEMP aliases. It additionally exercises four mixed-method admissions, BUSY,
+missing-root precedence, and close drain using actual user reads on both hosts.
+The original PCK cases and injected FileHandle.read/descriptor lifetime tests
+remain Linux-only, including user-only memory-region instrumentation that
+cannot observe Win32 helper IO. No production code or Windows PCK change.
+
+The shared `assets-open-portable.test.ts` moves platform-independent asset
+reader admission, typed errors, cap/segment boundaries, allowed data suffixes,
+Unicode and literal percent names, and actual byte reads to both native hosts.
+The pre-I/O assertions observe Node open/realpath and helper spawn; the helper
+is required on Windows and its spawn wrapper calls the real process function.
+Linux-specific root symlink semantics, descriptor anchoring, FIFO, injected
+fstat/read/close faults and exact POSIX flag observations remain in
+`assets-open.test.ts`. Windows-specific junction/reparse and HANDLE races
+remain in their native suites. No native reader policy changes.
+
+The shared `corpus-runner.test.ts` exercises recursive discovery, sorting,
+deduplication and actual child-process round-trip checks on generated maps.
+Windows uses a real directory junction (with a filesystem-read positive
+control); file symlink creation skips only on Windows EPERM. POSIX filenames
+containing CR/LF and FIFO fixtures are individually host-limited. The existing
+colon-separated corpus-list parser is tested as a pure POSIX contract on both
+hosts; this does not add Windows drive-list syntax or production map support.
+The gate receives explicit root arrays/strings and reads only synthetic maps.
+
+The `launcher-display.test.ts` suite uses a simulated Linux socket filesystem
+with explicit POSIX paths even on Windows, and a mocked spawn for actual
+launcher wiring. The native launcher chooses its own platform signal list.
+These are unit tests, not evidence of Wayland or real signal delivery on Windows.
+The shared `assets-discovery-portable.test.ts` uses temporary native paths and
+real stat calls for explicit/conventional discovery, with host-specific
+configuration location and a Windows negative scan control. Linux Wine and
+bounded mount-traversal tests remain in their original suites. Discovery of a
+PCK filename is not permission to read the archive or Windows PCK support.
+
+The shared `map-asset-check-portable.test.ts` configures both real
+Windows helpers and uses user-only synthetic maps with no PCK archive. It
+exercises the native selected-file/asset pipeline, valid/empty/unresolved
+report rows and phase/close orchestration. The original Linux archive-positive
+suite remains unchanged. The shared CLI syntax probe runs only help and usage
+cases; it does not claim Windows positive CLI support or bind helpers in the
+production CLI. No production code changes.
+
+The shared `gl-runner-lifecycle.test.ts` executes the real runner
+source with deterministic bundle/launcher/debugger stubs in a Node child.
+Its eight non-signal cases are portable; the two POSIX signal-delivery/exit
+status cases remain Linux-only individual skips on Windows. These tests
+verify runner orchestration, not actual Windows process containment or GPU
+behavior. The runner is the upstream synthetic-only #60 implementation.
