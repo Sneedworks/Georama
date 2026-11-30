@@ -19,15 +19,13 @@ function isCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
 }
 
-function chunk(type: string, data: Uint8Array): Uint8Array {
-  const out = new Uint8Array(12 + data.length);
-  const view = new DataView(out.buffer);
-  view.setUint32(0, data.length, false);
-  for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
-  out.set(data, 8);
-  // CRC-32 over type plus data: bytes 4 up to, not including, 8 + data.length.
-  view.setUint32(8 + data.length, crc32(out, 4, 8 + data.length), false);
-  return out;
+/** Writes one chunk directly into the final file and computes CRC over its destination bytes. */
+function writeChunk(out: Uint8Array, view: DataView, at: number, type: string, data: Uint8Array): number {
+  view.setUint32(at, data.length, false);
+  for (let i = 0; i < 4; i++) out[at + 4 + i] = type.charCodeAt(i);
+  out.set(data, at + 8);
+  view.setUint32(at + 8 + data.length, crc32(out, at + 4, at + 8 + data.length), false);
+  return at + 12 + data.length;
 }
 
 // Check order (detail v1): dimensions, PNG reader limits, pixel buffer, deflate, chunk size, then encode.
@@ -79,19 +77,16 @@ export function encodePngRgba8(
   ihdr[8] = 8;
   ihdr[9] = 6;
 
-  const parts: Uint8Array[] = [SIGNATURE, chunk('IHDR', ihdr)];
+  // The compressed stream already exists; reserve only the final PNG, not
+  // a second set of chunk buffers containing the same compressed bytes.
+  const chunks = Math.ceil(compressed.length / chunkBytes);
+  const out = new Uint8Array(SIGNATURE.length + 25 + compressed.length + 12 * chunks + 12);
+  const view = new DataView(out.buffer);
+  out.set(SIGNATURE);
+  let at = writeChunk(out, view, SIGNATURE.length, 'IHDR', ihdr);
   for (let pos = 0; pos < compressed.length; pos += chunkBytes) {
-    parts.push(chunk('IDAT', compressed.subarray(pos, Math.min(pos + chunkBytes, compressed.length))));
+    at = writeChunk(out, view, at, 'IDAT', compressed.subarray(pos, Math.min(pos + chunkBytes, compressed.length)));
   }
-  parts.push(chunk('IEND', new Uint8Array(0)));
-
-  let total = 0;
-  for (const part of parts) total += part.length;
-  const out = new Uint8Array(total);
-  let at = 0;
-  for (const part of parts) {
-    out.set(part, at);
-    at += part.length;
-  }
+  writeChunk(out, view, at, 'IEND', new Uint8Array(0));
   return out;
 }
