@@ -1,0 +1,50 @@
+name: Performance candidate acceptance
+on:
+  push:
+    branches: ['verify/perf-png-export-direct-chunks']
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 'f2c1fc59a23d073d761bb047224bdb05300a6ded'
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Confirm assertion-level RED on test-first commit
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git checkout --detach c293aa4886954aa7ff6c261268c0e76dacdda0a7
+          set +e
+          npx vitest run tests/unit/export-png.test.ts -t 'copies compressed bytes directly' > "$RUNNER_TEMP/red.log" 2>&1
+          rc=$?
+          set -e
+          cat "$RUNNER_TEMP/red.log"
+          test "$rc" -eq 1
+          grep -F 'AssertionError' "$RUNNER_TEMP/red.log"
+          grep -F '1 failed' "$RUNNER_TEMP/red.log"
+          git checkout --detach f2c1fc59a23d073d761bb047224bdb05300a6ded
+      - run: npm run build
+      - run: npm test
+      - name: Synthetic before-after benchmark
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/baseline" d8a8146fa62dbea3cb4deb2b650626daa8275292
+          lscpu | grep -E '^Model name:|^CPU\(s\):' || true
+          node --expose-gc scripts/benchmark-png-export.ts "$RUNNER_TEMP/baseline"
+          git worktree remove "$RUNNER_TEMP/baseline"
