@@ -1,0 +1,26 @@
+name: Native asset reader coverage acceptance
+on:
+  push:
+    branches: ['verify/native-asset-reader-contracts']
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '9f80cbbf5a6301b7e7b36d2b96251a8551b57a37'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: npx vitest run tests/unit/assets-open-portable.test.ts
