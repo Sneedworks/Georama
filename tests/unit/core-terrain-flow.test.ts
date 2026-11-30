@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { accumulateTerrainFlow } from '../../src/core/terrain/flow';
 
 describe('D4 portable D8 terrain flow accumulation', () => {
@@ -129,5 +129,36 @@ describe('D4 portable D8 terrain flow accumulation', () => {
         ok: true, downstream: expectedDownstream, accumulation: expectedAccumulation,
       });
     }
+  });
+});
+
+describe('D8 flow scratch allocation', () => {
+  it('uses only one byte per indegree, even for an eight-neighbour sink', () => {
+    const width = 32, height = 32, count = width * height;
+    const heights = new Float64Array(count).fill(2);
+    const sink = 16 * width + 16;
+    heights[sink] = 0;
+    const Original32 = Uint32Array;
+    const Original8 = Uint8Array;
+    const words: number[] = [];
+    const bytes: number[] = [];
+    const track = <T extends Uint8ArrayConstructor | Uint32ArrayConstructor>(ctor: T, sizes: number[]): T =>
+      new Proxy(ctor, { construct(target, args, newTarget) {
+        if (typeof args[0] === 'number') sizes.push(args[0]);
+        return Reflect.construct(target, args, newTarget);
+      } });
+    vi.stubGlobal('Uint32Array', track(Original32, words));
+    vi.stubGlobal('Uint8Array', track(Original8, bytes));
+    let result: ReturnType<typeof accumulateTerrainFlow>;
+    try {
+      result = accumulateTerrainFlow({ width, height, heights });
+    } finally { vi.unstubAllGlobals(); }
+    expect(words).toEqual([count]); // only the public accumulation needs 32 bits
+    expect(bytes).toEqual([count]); // indegree is at most eight
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.accumulation[sink]).toBe(9);
+    expect(result.accumulation).toBeInstanceOf(Original32);
+    expect(result.downstream).toBeInstanceOf(Int32Array);
   });
 });
