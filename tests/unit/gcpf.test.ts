@@ -421,3 +421,67 @@ describe('bounded malformed-input fuzzing', () => {
     }
   });
 });
+
+describe('FastLZ bulk-copy contract', () => {
+  it('uses bulk operations for long runs and disjoint matches, preserving overlapping copies', () => {
+    // First literal 7, then an extended 264-byte run at distance one.
+    const run = Uint8Array.from([0, 7, 0xe0, 255, 0]);
+    const literals = Array.from({ length: 64 }, (_, i) => i + 1);
+    // Two 32-byte literal blocks, then a 64-byte disjoint match at distance 64.
+    const disjoint = Uint8Array.from([31, ...literals.slice(0, 32), 31, ...literals.slice(32), 0xe0, 55, 63]);
+    // An overlapping distance-two match must repeat newly written bytes.
+    const overlap = Uint8Array.from([1, 65, 66, 0xe0, 55, 1]);
+    const outRun = new Uint8Array(270).fill(99);
+    const outDisjoint = new Uint8Array(134).fill(99);
+    const outOverlap = new Uint8Array(66);
+    const fill = vi.spyOn(Uint8Array.prototype, 'fill');
+    const copy = vi.spyOn(Uint8Array.prototype, 'copyWithin');
+    let sizes: number[];
+    let fills: number, copies: number;
+    try {
+      sizes = [
+        fastlzDecompress(run, 0, run.length, outRun, 2, 265),
+        fastlzDecompress(disjoint, 0, disjoint.length, outDisjoint, 3, 128),
+        fastlzDecompress(overlap, 0, overlap.length, outOverlap, 0, 66),
+      ];
+      fills = fill.mock.contexts.filter(target => target === outRun).length;
+      copies = copy.mock.contexts.filter(target => target === outDisjoint).length;
+    } finally { fill.mockRestore(); copy.mockRestore(); }
+    expect(sizes).toEqual([265, 128, 66]);
+    expect([...outRun.subarray(2, 267)]).toEqual(Array(265).fill(7));
+    expect([...outRun.subarray(0, 2), ...outRun.subarray(267)]).toEqual(Array(5).fill(99));
+    expect([...outDisjoint.subarray(3, 131)]).toEqual([...literals, ...literals]);
+    expect([...outDisjoint.subarray(0, 3), ...outDisjoint.subarray(131)]).toEqual(Array(6).fill(99));
+    expect([...outOverlap]).toEqual(Array.from({ length: 66 }, (_, i) => 65 + i % 2));
+    expect(fills).toBe(1);
+    expect(copies).toBe(1);
+  });
+});
+
+describe('long overlapping FastLZ matches', () => {
+  it('uses bounded expanding copies and repeats newly written bytes exactly', () => {
+    const fixtures = [2,3,7,31,64,127,263].map(distance => {
+      const prefix = Array.from({length:distance}, (_,i)=>(i*31+17)&255);
+      const encoded: number[] = [];
+      for(let i=0;i<distance;i+=32) {
+        const part=prefix.slice(i,i+32);
+        encoded.push(part.length-1,...part);
+      }
+      encoded.push(0xe0|((distance-1)>>>8),255,(distance-1)&255);
+      return {distance,prefix,src:Uint8Array.from(encoded)};
+    });
+    const copy = vi.spyOn(Uint8Array.prototype,'copyWithin');
+    const counts: number[] = [];
+    const results: Array<{out:Uint8Array;expected:number[]}> = [];
+    try {
+      for(const {distance,prefix,src} of fixtures) {
+        const out=new Uint8Array(distance+264+6).fill(99);
+        expect(fastlzDecompress(src,0,src.length,out,3,distance+264)).toBe(distance+264);
+        counts.push(copy.mock.contexts.filter(x=>x===out).length);
+        results.push({out,expected:[99,99,99,...Array.from({length:distance+264},(_,i)=>prefix[i%distance]),99,99,99]});
+      }
+    } finally {copy.mockRestore();}
+    for(const {out,expected} of results) expect([...out]).toEqual(expected);
+    expect(counts.every(n=>n>0&&n<=9)).toBe(true);
+  });
+});

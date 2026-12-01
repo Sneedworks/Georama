@@ -173,9 +173,32 @@ export function fastlzDecompress(src: Uint8Array, srcStart: number, srcEnd: numb
       if (ref < dstStart) throw new GcpfError('FASTLZ', 'Back-reference before block start', instruction);
       if (ref === op - 1) {
         const value = dst[ref];
-        for (let k = 0; k < count; k++) dst[op++] = value;
+        if (count >= 32) {
+          dst.fill(value, op, op + count);
+          op += count;
+        } else {
+          for (let k = 0; k < count; k++) dst[op++] = value;
+        }
+      } else if (count >= 32 && ref + count <= op) {
+        // A disjoint match can be copied in bulk. The exact bounds above
+        // apply to both source and destination within the supplied view.
+        dst.copyWithin(op, ref, ref + count);
+        op += count;
+      } else if (count >= 128) {
+        // A long overlapping match repeats a known prefix. Each native copy
+        // reads only already-produced bytes, then doubles the usable prefix.
+        // This is equivalent to sequential copying, including distance two.
+        const start = op;
+        const distance = op - ref;
+        let written = 0;
+        while (written < count) {
+          const n = Math.min(distance + written, count - written);
+          dst.copyWithin(start + written, ref, ref + n);
+          written += n;
+        }
+        op += count;
       } else {
-        // Byte-wise copying is essential: references can overlap their output.
+        // Small overlapping references retain the sequential path.
         for (let k = 0; k < count; k++) dst[op++] = dst[ref++];
       }
     } else {
