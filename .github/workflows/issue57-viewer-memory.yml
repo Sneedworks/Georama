@@ -1,0 +1,56 @@
+name: Issue 57 synthetic viewer peak memory
+on:
+  push:
+    branches: ['verify/issue57-viewer-memory']
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Configure installed sandbox on disposable runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -e 'require("node:fs").writeFileSync(process.argv[1], require("electron") + "\n")' "$RUNNER_TEMP/electron-path"
+          IFS= read -r electron < "$RUNNER_TEMP/electron-path"
+          sandbox="$(dirname "$electron")/chrome-sandbox"
+          test -x "$electron"; test -f "$sandbox"
+          sudo chown root:root "$sandbox"
+          sudo chmod 4755 "$sandbox"
+          stat -c '%U:%G %a' "$sandbox"
+          node --version
+          uname -a
+          lscpu | grep 'Model name:' || true
+          free -m
+      - name: Generate synthetic v15 maps
+        shell: bash
+        run: |
+          set -euo pipefail
+          for n in 1024 4096; do
+            node tests/e2e/issue57-memory.mjs fixture "$n" "$RUNNER_TEMP/synth-$n.wonderdraft_map"
+          done
+      - name: Separate builder allocation diagnostic
+        shell: bash
+        run: |
+          set -euo pipefail
+          for n in 1024 4096; do
+            node --expose-gc tests/e2e/issue57-memory.mjs builder "$n" "$RUNNER_TEMP/synth-$n.wonderdraft_map"
+          done
+      - name: Measure idle control and real viewer openings
+        shell: bash
+        run: |
+          set -euo pipefail
+          for trial in 1 2 3; do
+            for n in 0 1024 4096; do
+              xvfb-run -a -s '-screen 0 1280x900x24' node tests/e2e/issue57-memory.mjs viewer "$n" "$RUNNER_TEMP/synth-$n.wonderdraft_map" "$trial"
+            done
+          done
