@@ -7,7 +7,7 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createRequire } from 'node:module';
-import { launchApp, targetAt, connect } from './harness.mjs';
+import { launchApp, targetAt, connect } from './issue57-mesa-harness.mjs';
 import { makeSyntheticRoot } from '../helpers/wd-synthetic.ts';
 import { wdMapFromGd } from '../../src/core/formats/wonderdraft-map.ts';
 import { writeWdMap, validateWdMap, readWdMap } from '../../src/core/formats/wonderdraft-map-file.ts';
@@ -15,6 +15,7 @@ import { buildFirstLightLayers } from '../../src/core/firstlight/layers.ts';
 import { thresholdFromWaterLevel } from '../../src/renderer/render/compose/classify.ts';
 
 const require = createRequire(import.meta.url);
+const diagnosticFlags=['--ignore-gpu-blocklist','--use-gl=angle','--use-angle=gl'];
 const mode=process.argv[2], side=Number(process.argv[3]), file=process.argv[4];
 function emit(kind,data) { console.log(kind+' '+JSON.stringify(data)); }
 function fixture(n) {
@@ -122,6 +123,6 @@ if(mode==='fixture') {
       const info=await browser.send('SystemInfo.getInfo').catch(()=>null);
       gpu=info?.gpu?.auxAttributes?.glRenderer??null;
     }
-    emit('VIEWER',{side,trial:process.argv[5],node:process.version,electron:require('electron/package.json').version,browser:version.Browser,gpu,elapsedMs:performance.now()-start,samples,maxGapMs:maxGap,rendererPeakKiB:renderer[0].peakKiB,rendererFinalKiB:renderer[0].rssKiB,groupSampledSumRssPeakKiB:peakSum,records,state:{loaded:state.loaded,mapW:state.mapW,mapH:state.mapH,width:state.width,height:state.height},paint:!!paint});
+    emit('VIEWER',{side,trial:process.argv[5],diagnosticFlags,node:process.version,electron:require('electron/package.json').version,browser:version.Browser,gpu,elapsedMs:performance.now()-start,samples,maxGapMs:maxGap,rendererPeakKiB:renderer[0].peakKiB,rendererFinalKiB:renderer[0].rssKiB,groupSampledSumRssPeakKiB:peakSum,records,state:{loaded:state.loaded,mapW:state.mapW,mapH:state.mapH,width:state.width,height:state.height},paint:!!paint});
   } finally {if(timer)clearInterval(timer);if(app)await app.shutdown();}
 } else throw Error('usage: fixture|builder|viewer side file [trial]');

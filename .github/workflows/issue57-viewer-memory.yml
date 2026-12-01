@@ -1,7 +1,7 @@
-name: Issue 57 synthetic viewer peak memory
+name: Issue 57 synthetic viewer peak memory (Mesa diagnostic)
 on:
   push:
-    branches: ['verify/issue57-viewer-memory']
+    branches: ['verify/issue57-viewer-memory-mesa']
 permissions:
   contents: read
 jobs:
@@ -51,6 +51,6 @@ jobs:
           set -euo pipefail
           for trial in 1 2 3; do
             for n in 0 1024 4096; do
-              xvfb-run -a -s '-screen 0 1280x900x24' node tests/e2e/issue57-memory.mjs viewer "$n" "$RUNNER_TEMP/synth-$n.wonderdraft_map" "$trial"
+              LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s '-screen 0 1280x900x24' node tests/e2e/issue57-memory.mjs viewer "$n" "$RUNNER_TEMP/synth-$n.wonderdraft_map" "$trial"
             done
           done
