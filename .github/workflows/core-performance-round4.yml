@@ -1,7 +1,7 @@
-name: Core performance round 4
+name: Huffman prefix-only diagnostic
 on:
   push:
-    branches: ['verify/core-performance-round4']
+    branches: ['verify/png-huffman-prefix-only-v2']
 permissions:
   contents: read
 jobs:
@@ -12,25 +12,10 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         candidate:
           - kind: png
-            head: d05a98a8b7a37cd2d74844c672a6b0934197ae50
-            red: 309eabb473ed13bee81c784d76ac24988ac9b396
+            head: 7277ba3139a5eb61335725daad8636b6a8d262a5
+            red: df6df1db41b0fdd37207ade8e77230c253e9c660
             test: tests/unit/assets-png-pixels.test.ts
-            grep: 'uses native fill for long distance-one matches'
-          - kind: brush
-            head: e49324f0bced617ef2dbba1e96fce265ace996e1
-            red: 8fb39cac36818107915fa58c127cb5cdc4adba09
-            test: tests/unit/edit-stroke-geometry-perf.test.ts
-            grep: 'avoids hashing every distinct stamped cell'
-          - kind: jfa
-            head: 2c42860187e1fb26b44599fef7e06142faecc826
-            red: 200c2562075494e380e5bdcb1756ff73bfad57d5
-            test: tests/unit/core-sdf-jfa.test.ts
-            grep: 'avoids the second seed buffer'
-          - kind: history
-            head: cbc1831ef42fd0dd5034667670904a97f9dd460d
-            red: 02c276967ef18d6cdd3f51a69f3b77f72dee7aeb
-            test: tests/unit/edit-bus.test.ts
-            grep: 'evicts old steps without shifting'
+            grep: 'builds a bounded lookup'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
