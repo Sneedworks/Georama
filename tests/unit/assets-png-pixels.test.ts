@@ -1,5 +1,5 @@
-import { crc32 as nodeCrc32, deflateSync, inflateRawSync } from 'node:zlib';
-import { describe, expect, it } from 'vitest';
+import { crc32 as nodeCrc32, deflateSync, inflateRawSync, constants } from 'node:zlib';
+import { describe, expect, it, vi } from 'vitest';
 import { decodePngRgba8, PngPixelError } from '../../src/core/assets/png-pixels.ts';
 import type { PngPixelErrorCode, PngPixelLimits } from '../../src/core/assets/png-pixels.ts';
 
@@ -1076,5 +1076,41 @@ describe('png pixel decoder, correction 2', () => {
       globalThis.Uint8Array = Original;
     }
     expect(result).toBe('limit|Image too large to allocate');
+  });
+});
+
+describe('bounded DEFLATE bulk decoding', () => {
+  it('uses native fill for long distance-one matches without changing any pixel', () => {
+    const width = 64, height = 64;
+    const raw = new Uint8Array(height * (1 + width * 4));
+    const png = testPng({width, height, colorType: 6, raw});
+    const fixed = replaceIdat(png, new Uint8Array(deflateSync(raw, {strategy: constants.Z_FIXED})), 3);
+    const fill = vi.spyOn(Uint8Array.prototype, 'fill');
+    let decoded: ReturnType<typeof decodePngRgba8>, runs: number;
+    try {
+      decoded = decodePngRgba8(fixed);
+      runs = fill.mock.calls.filter((args, i) => {
+        const target = fill.mock.contexts[i];
+        return target instanceof Uint8Array && target.length === raw.length &&
+          typeof args[1] === 'number' && typeof args[2] === 'number' && args[2] - args[1] >= 32;
+      }).length;
+    } finally { fill.mockRestore(); }
+    expect(decoded.rgba).toEqual(new Uint8Array(width * height * 4));
+    expect(runs).toBeGreaterThan(0);
+  });
+
+  it.each([constants.Z_DEFAULT_STRATEGY, constants.Z_FIXED, constants.Z_HUFFMAN_ONLY, constants.Z_RLE, constants.Z_FILTERED])
+  ('matches independent zlib fixtures across strategy %i and split IDATs', strategy => {
+    const width = 143, height = 17, stride = width * 4;
+    const rand = mulberry32(0x71a1b29d);
+    const expected = Uint8Array.from({length: stride * height}, (_, i) =>
+      i % 512 < 256 ? (i % 7) * 31 : Math.floor(rand() * 256));
+    const raw = rawNone(width, height, 6, Array.from(expected));
+    const png = testPng({width, height, colorType: 6, raw});
+    const stream = new Uint8Array(deflateSync(raw, {level: 6, strategy}));
+    const original = replaceIdat(png, stream, 7);
+    const before = original.slice();
+    expect(decodePngRgba8(original).rgba).toEqual(expected);
+    expect(original).toEqual(before);
   });
 });
