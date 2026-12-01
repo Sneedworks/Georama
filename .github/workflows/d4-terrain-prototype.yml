@@ -1,0 +1,54 @@
+name: D4 portable terrain prototype acceptance
+on:
+  push:
+    branches: ['verify/d4-terrain-primitives']
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: git checkout --detach 487223c2c3f23d4848273d4dca8412d108170df7
+      - run: node --version
+      - run: git rev-parse HEAD
+      - run: npm ci
+      - name: Known-answer assertion RED for each new primitive
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for stage in 1 2; do
+            if test "$stage" = 1; then
+              git checkout --detach 6ab1db692f2dd9717a9bc9494700e4d3e075a40d
+              suite=tests/unit/core-terrain-intelligence.test.ts
+              count=3
+            else
+              git checkout --detach beaaf03b7dc398c19a428b8c14eff8a1c886d9e7
+              suite=tests/unit/core-terrain-conditioning.test.ts
+              count=2
+            fi
+            set +e
+            npx vitest run "$suite" -t 'known .* answer:' > "$RUNNER_TEMP/red-$stage.log" 2>&1
+            rc=$?
+            set -e
+            cat "$RUNNER_TEMP/red-$stage.log"
+            test "$rc" -eq 1
+            grep -F "$count failed" "$RUNNER_TEMP/red-$stage.log"
+            test "$(grep -c 'AssertionError:' "$RUNNER_TEMP/red-$stage.log")" -eq "$count"
+          done
+          git checkout --detach 487223c2c3f23d4848273d4dca8412d108170df7
+      - run: npm run build
+      - run: npm test
+      - run: npx vitest run tests/unit/core-terrain-flow.test.ts tests/unit/core-terrain-intelligence.test.ts tests/unit/core-terrain-conditioning.test.ts
