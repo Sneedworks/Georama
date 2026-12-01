@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { createContext, Script } from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   jumpFloodReference as jumpFloodReferenceRaw,
   validateClassGrid,
@@ -521,5 +521,68 @@ describe('jfa cover loop terminates (watchdog pins)', () => {
     expect(v.ok).toBe(true);
     if (!v.ok) return;
     expect(Array.from(v.seeds)).toEqual([0, 0, 1, 0, 0, 1, 1, 0]);
+  });
+});
+
+describe('jump flood zero-distance seeds', () => {
+  it('avoids the second seed buffer when every cell is already a coast seed', () => {
+    const width=63,height=37;
+    const land=Uint8Array.from({length:width*height},(_,i)=>(i%width+Math.floor(i/width))&1);
+    const original=Uint16Array;
+    let allocations=0;
+    vi.stubGlobal('Uint16Array',new Proxy(original,{construct(target,args,newTarget){
+      if(args[0]===2*width*height) allocations++;
+      return Reflect.construct(target,args,newTarget);
+    }}));
+    let out:JfaVerdict;
+    try {out=jumpFloodReferenceRaw({width,height,land});}
+    finally {vi.unstubAllGlobals();}
+    expect(out.ok).toBe(true);
+    if(!out.ok)return;
+    expect(out.outline.every(v=>v===255)).toBe(true);
+    for(let i=0;i<land.length;i++){
+      expect(out.seeds[2*i]).toBe(i%width);
+      expect(out.seeds[2*i+1]).toBe(Math.floor(i/width));
+    }
+    expect(allocations).toBe(1);
+  });
+
+  it('keeps coast seeds fixed and matches a literal pass oracle on rectangular grids', () => {
+    let seed=0x5bad1234;
+    const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed>>>28;};
+    for(const [width,height] of [[1,39],[39,1],[9,17],[16,8],[33,29],[17,17]]) {
+      const land=Uint8Array.from({length:width*height},()=>random()<3?1:0);
+      const n=land.length;
+      let prev=new Int32Array(n).fill(-1);
+      const outline=new Uint8Array(n);
+      for(let i=0;i<n;i++){
+        const x=i%width,y=Math.floor(i/width);
+        const adjacent=[x>0?i-1:i,x+1<width?i+1:i,y>0?i-width:i,y+1<height?i+width:i];
+        if(adjacent.some(j=>land[j]!==land[i])){prev[i]=i;outline[i]=255;}
+      }
+      for(let s=2**(Math.ceil(Math.log2(Math.max(width,height)))-1);s>=1;s/=2){
+        const next=new Int32Array(n).fill(-1);
+        for(let i=0;i<n;i++){
+          const x=i%width,y=Math.floor(i/width);
+          let best=Infinity;
+          for(const dy of [-s,0,s]) for(const dx of [-s,0,s]){
+            const xx=x+dx,yy=y+dy;
+            if(xx<0||xx>=width||yy<0||yy>=height)continue;
+            const q=prev[yy*width+xx];
+            if(q<0)continue;
+            const d=(q%width-x)**2+(Math.floor(q/width)-y)**2;
+            if(d<best||(d===best&&q<next[i])){best=d;next[i]=q;}
+          }
+        }
+        prev=next;
+      }
+      const out=jumpFloodReferenceRaw({width,height,land});
+      expect(out.ok).toBe(true);
+      if(!out.ok)continue;
+      expect(out.outline).toEqual(outline);
+      const seeds=new Uint16Array(n*2).fill(65535);
+      for(let i=0;i<n;i++)if(prev[i]>=0){seeds[2*i]=prev[i]%width;seeds[2*i+1]=Math.floor(prev[i]/width);}
+      expect(out.seeds).toEqual(seeds);
+    }
   });
 });
