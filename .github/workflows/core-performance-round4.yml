@@ -1,7 +1,7 @@
-name: Core performance round 4
+name: DEFLATE isolation experiments
 on:
   push:
-    branches: ['verify/core-performance-round4']
+    branches: ['verify/png-inflate-isolation']
 permissions:
   contents: read
 jobs:
@@ -11,26 +11,16 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
         candidate:
-          - kind: png
-            head: d05a98a8b7a37cd2d74844c672a6b0934197ae50
-            red: 309eabb473ed13bee81c784d76ac24988ac9b396
+          - kind: png-lookup
+            head: 16c1147127aac2190654a262d6958066aed7c510
+            red: 0323d61097d0356c8870c33fe3aa0da74f754193
+            test: tests/unit/assets-png-pixels.test.ts
+            grep: 'builds a bounded lookup'
+          - kind: png-match
+            head: 9aa02320ca72ba6d39538582ef71a444b2e6635d
+            red: 74bc4d341b144376609ef3acd894e73c4dd53985
             test: tests/unit/assets-png-pixels.test.ts
             grep: 'uses native fill for long distance-one matches'
-          - kind: brush
-            head: e49324f0bced617ef2dbba1e96fce265ace996e1
-            red: 8fb39cac36818107915fa58c127cb5cdc4adba09
-            test: tests/unit/edit-stroke-geometry-perf.test.ts
-            grep: 'avoids hashing every distinct stamped cell'
-          - kind: jfa
-            head: 2c42860187e1fb26b44599fef7e06142faecc826
-            red: 200c2562075494e380e5bdcb1756ff73bfad57d5
-            test: tests/unit/core-sdf-jfa.test.ts
-            grep: 'avoids the second seed buffer'
-          - kind: history
-            head: cbc1831ef42fd0dd5034667670904a97f9dd460d
-            red: 02c276967ef18d6cdd3f51a69f3b77f72dee7aeb
-            test: tests/unit/edit-bus.test.ts
-            grep: 'evicts old steps without shifting'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -73,5 +63,5 @@ jobs:
         run: |
           set -euo pipefail
           for cohort in 1 2; do
-            node --expose-gc "$RUNNER_TEMP/benchmark-paired-round4.mjs" "${{ matrix.candidate.kind }}" "$RUNNER_TEMP/baseline" "$PWD" "$cohort"
+            node --expose-gc "$RUNNER_TEMP/benchmark-paired-round4.mjs" png "$RUNNER_TEMP/baseline" "$PWD" "$cohort"
           done
