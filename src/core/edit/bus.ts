@@ -25,7 +25,8 @@ export class CommandBus {
   /** D1: the byte bound for stored tile data. */
   readonly maxBytes: number;
   private readonly maxSteps: number;
-  private readonly past: Step[] = [];
+  private past: Array<Step | undefined> = [];
+  private pastStart = 0;
   private readonly future: Step[] = [];
   private pastBytes = 0;
   private open: OpenTransaction | null = null;
@@ -47,8 +48,12 @@ export class CommandBus {
 
   undo(): Verdict<void> {
     if (this.open !== null) return fail('nested');
-    const step = this.past.pop();
-    if (step === undefined) return fail('empty-history');
+    if (this.past.length === this.pastStart) return fail('empty-history');
+    const step = this.past.pop()!;
+    if (this.past.length === this.pastStart) {
+      this.past.length = 0;
+      this.pastStart = 0;
+    }
     this.pastBytes -= step.bytes;
     for (let i = step.commands.length - 1; i >= 0; i -= 1) {
       step.commands[i].revert();
@@ -92,7 +97,7 @@ export class CommandBus {
   }
 
   canUndo(): boolean {
-    return this.past.length > 0;
+    return this.past.length > this.pastStart;
   }
 
   canRedo(): boolean {
@@ -100,7 +105,7 @@ export class CommandBus {
   }
 
   stats(): { steps: number; bytes: number } {
-    return { steps: this.past.length, bytes: this.pastBytes };
+    return { steps: this.past.length - this.pastStart, bytes: this.pastBytes };
   }
 
   /**
@@ -111,9 +116,17 @@ export class CommandBus {
     this.future.length = 0;
     this.past.push(step);
     this.pastBytes += step.bytes;
-    while (this.past.length > 1 && (this.past.length > this.maxSteps || this.pastBytes > this.maxBytes)) {
-      const dropped = this.past.shift();
-      if (dropped !== undefined) this.pastBytes -= dropped.bytes;
+    while (this.past.length - this.pastStart > 1 &&
+        (this.past.length - this.pastStart > this.maxSteps || this.pastBytes > this.maxBytes)) {
+      const dropped = this.past[this.pastStart]!;
+      // Release command references immediately; compact occasionally instead
+      // of shifting every retained entry for every eviction.
+      this.past[this.pastStart++] = undefined;
+      this.pastBytes -= dropped.bytes;
+    }
+    if (this.pastStart >= 256 && this.pastStart * 2 >= this.past.length) {
+      this.past = this.past.slice(this.pastStart);
+      this.pastStart = 0;
     }
   }
 }
