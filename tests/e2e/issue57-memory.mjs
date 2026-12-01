@@ -56,40 +56,35 @@ if(mode==='fixture') {
   assert.ok([0,1024,4096].includes(side));
   process.env.GEORAMA_VIEWER='1'; process.env.GEORAMA_VIEWER_MAP=side?file:'';
   for(const k of ['GEORAMA_VIEWER_BOX','GEORAMA_VIEWER_LABEL','GEORAMA_VIEWER_LABELCACHE']) delete process.env[k];
-  let app, timer, samples=0, peakSum=0, lastSample=0, maxGap=0;
+  let app, timer, samples=0, lastSample=0, maxGap=0;
+  let pids=[];
   const seen=new Map();
   function sample() {
     const now=performance.now();
     if(lastSample) maxGap=Math.max(maxGap,now-lastSample);
     lastSample=now; samples++;
-    let sum=0;
-    for(const entry of fs.readdirSync('/proc')) {
-      if(!/^\d+$/.test(entry))continue;
+    for(const {id,type} of pids) {
       try {
-        const stat=fs.readFileSync('/proc/'+entry+'/stat','utf8');
-        const parts=stat.slice(stat.lastIndexOf(')')+2).split(' ');
-        if(Number(parts[2])!==app.child.pid)continue; // process group, not global machine
-        const status=fs.readFileSync('/proc/'+entry+'/status','utf8');
-        const args=fs.readFileSync('/proc/'+entry+'/cmdline','utf8').split('\0');
-        const kind=args.find(x=>x.startsWith('--type='))?.slice(7)??(Number(entry)===app.child.pid?'launcher':'browser');
+        const status=fs.readFileSync('/proc/'+id+'/status','utf8');
         const rss=Number(status.match(/^VmRSS:\s+(\d+)/m)?.[1]??0);
         const hwm=Number(status.match(/^VmHWM:\s+(\d+)/m)?.[1]??0);
         if(!rss||!hwm)continue;
-        sum+=rss;
-        const key=entry+':'+parts[19]; // PID + starttime
-        const prior=seen.get(key);
-        seen.set(key,{kind,peakKiB:Math.max(hwm,prior?.peakKiB??0),rssKiB:rss});
+        const prior=seen.get(id);
+        seen.set(id,{kind:type,peakKiB:Math.max(hwm,prior?.peakKiB??0),rssKiB:rss});
       }catch(e){if(!['ENOENT','ESRCH','EACCES','EPERM'].includes(e.code))throw e;}
     }
-    peakSum=Math.max(peakSum,sum);
   }
   const start=performance.now();
   try {
     app=await launchApp();
-    sample(); timer=setInterval(sample,50);
     const target=await targetAt(app.rendererPort,t=>t.type==='page'&&t.url.startsWith('georama://app/'),app.child);
     const page=await connect(target.webSocketDebuggerUrl,app.connections);
     await page.send('Runtime.enable');
+    const version=await (await fetch('http://127.0.0.1:'+app.rendererPort+'/json/version')).json();
+    assert.ok(version.webSocketDebuggerUrl);
+    const browser=await connect(version.webSocketDebuggerUrl,app.connections);
+    pids=(await browser.send('SystemInfo.getProcessInfo')).processInfo;
+    sample(); timer=setInterval(sample,50);
     const deadline=Date.now()+240000;
     let state, paint;
     while(Date.now()<deadline) {
@@ -111,18 +106,14 @@ if(mode==='fixture') {
     }
     if(side)assert.ok(state?.loaded&&state.mapW===side&&state.mapH===side&&paint,JSON.stringify(state));
     else {assert.equal(state?.phase,'ready'); await delay(1000);}
+    pids=(await browser.send('SystemInfo.getProcessInfo')).processInfo;
     sample(); clearInterval(timer); timer=undefined;
-    const records=[...seen.values()];
-    const renderer=records.filter(x=>x.kind==='renderer');
-    assert.equal(renderer.length,1,'expected exactly one observed renderer process');
-    // Browser-level GPU description after measurement window; not a VRAM measurement.
-    const version=await (await fetch('http://127.0.0.1:'+app.rendererPort+'/json/version')).json();
-    let gpu;
-    if(version.webSocketDebuggerUrl) {
-      const browser=await connect(version.webSocketDebuggerUrl,app.connections);
-      const info=await browser.send('SystemInfo.getInfo').catch(()=>null);
-      gpu=info?.gpu?.auxAttributes?.glRenderer??null;
-    }
-    emit('VIEWER',{side,trial:process.argv[5],diagnosticFlags,node:process.version,electron:require('electron/package.json').version,browser:version.Browser,gpu,elapsedMs:performance.now()-start,samples,maxGapMs:maxGap,rendererPeakKiB:renderer[0].peakKiB,rendererFinalKiB:renderer[0].rssKiB,groupSampledSumRssPeakKiB:peakSum,records,state:{loaded:state.loaded,mapW:state.mapW,mapH:state.mapH,width:state.width,height:state.height},paint:!!paint});
+    const rendererIds=pids.filter(x=>x.type==='renderer').map(x=>x.id);
+    assert.equal(rendererIds.length,1,JSON.stringify(pids));
+    const renderer=seen.get(rendererIds[0]);
+    assert.ok(renderer?.peakKiB,'renderer /proc status unavailable: '+JSON.stringify({pids,seen:[...seen]}));
+    const info=await browser.send('SystemInfo.getInfo').catch(()=>null);
+    const gpu=info?.gpu?.auxAttributes?.glRenderer??null;
+    emit('VIEWER',{side,trial:process.argv[5],diagnosticFlags,node:process.version,electron:require('electron/package.json').version,browser:version.Browser,gpu,elapsedMs:performance.now()-start,samples,maxGapMs:maxGap,rendererPeakKiB:renderer.peakKiB,rendererFinalKiB:renderer.rssKiB,records:[...seen.values()],state:{loaded:state.loaded,mapW:state.mapW,mapH:state.mapH,width:state.width,height:state.height},paint:!!paint});
   } finally {if(timer)clearInterval(timer);if(app)await app.shutdown();}
 } else throw Error('usage: fixture|builder|viewer side file [trial]');

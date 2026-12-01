@@ -1,7 +1,7 @@
 name: Issue 57 synthetic viewer peak memory (Mesa diagnostic)
 on:
   push:
-    branches: ['verify/issue57-viewer-memory-mesa']
+    branches: ['verify/issue57-viewer-memory-cdp']
 permissions:
   contents: read
 jobs:
