@@ -1,6 +1,6 @@
 // Card 1.8f, step 5 (RED): pure frame placement, detail v14. The frame state is AtlasItem records, because packAtlas needs the sizes.
 // placeFrame reuses packAtlas (src/core/symbols/atlas.ts) unchanged and is not re-tested here.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { placeFrame } from '../../src/core/labels/frame.ts';
 import type { AtlasItem, AtlasOptions } from '../../src/core/symbols/atlas.ts';
 
@@ -105,5 +105,26 @@ describe('placeFrame: determinism (detail v14)', () => {
   it('the same input gives the same plan', () => {
     const frame = [label('A', item('A')), label('big', ...many(300, (i) => item(`G${i}`)))];
     expect(placeFrame(frame, [], opts)).toEqual(placeFrame(frame, [], opts));
+  });
+});
+
+describe('frame packing temporary work', () => {
+  it('collects shared glyphs without materializing the flattened item list', () => {
+    const frame = many(2048, i => label(String(i), item('a'), item('b'), item('a')));
+    const spy = vi.spyOn(Array.prototype, 'flatMap');
+    let plan: ReturnType<typeof placeFrame>, calls: number;
+    try { plan = placeFrame(frame, [], opts); calls = spy.mock.calls.length; }
+    finally { spy.mockRestore(); }
+    expect(plan.drawn).toEqual(frame.map(l => l.id));
+    expect(keysOf(plan.resident)).toEqual(['a', 'b']);
+    expect(plan.packings).toBe(1);
+    expect(calls).toBe(0);
+  });
+  it('rolls back only newly introduced keys on rejection, preserving earlier first occurrences', () => {
+    const first = item('A', 16);
+    const big = label('big', item('A', 32), ...many(300, i => item('B' + i)));
+    const plan = placeFrame([label('first', first), big, label('later', item('B0', 16), item('A', 64))], [], opts);
+    expect(plan).toMatchObject({drawn: ['first', 'later'], dropped: [{id:'big',reason:'no-fit-after-clear'}], packings: 5, cleared: true});
+    expect(plan.resident).toEqual([first, item('B0', 16)]);
   });
 });
