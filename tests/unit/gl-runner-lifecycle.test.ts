@@ -104,7 +104,7 @@ describe('gl runner lifecycle', () => {
     expect(out).toMatch(/FAIL cleanup/);
   }, 30000);
 
-  it('SIGTERM during evaluation exits 143 after cleanup', async () => {
+  it.skipIf(process.platform === 'win32')('SIGTERM during evaluation exits 143 after cleanup', async () => {
     const handle = await launch({ STUB_EVAL_MODE: 'hang', STUB_EVAL_LATE_MS: '15000' }, 20000);
     await handle.waitForOutput(/STUB launch done/, 10000);
     handle.child.kill('SIGTERM');
@@ -113,7 +113,7 @@ describe('gl runner lifecycle', () => {
     expect(shutdownCalls(handle.output())).toBe(1);
   }, 40000);
 
-  it('SIGINT before launch never launches and exits 130', async () => {
+  it.skipIf(process.platform === 'win32')('SIGINT before launch never launches and exits 130', async () => {
     const handle = await launch({ STUB_BUILD_MS: '4000' }, 20000);
     await handle.waitForOutput(/STUB build start/, 10000);
     handle.child.kill('SIGINT');

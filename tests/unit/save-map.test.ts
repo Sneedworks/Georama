@@ -1370,3 +1370,13 @@ describe('card 2.10 A46: a non-object options argument, null', () => {
     expect('bytes' in r2).toBe(false);
   });
 });
+
+describe('save comparison allocation contract', () => {
+  it('enumerates each compared root only once while preserving unchanged bytes', () => {
+    const {b, map} = sourceOf();
+    let enumerations = 0;
+    const wrapped = new Proxy(map, {ownKeys(target) { enumerations++; return Reflect.ownKeys(target); }});
+    expect(mustOk(saveMap(wrapped, b))).toEqual(b);
+    expect(enumerations).toBe(1);
+  });
+});

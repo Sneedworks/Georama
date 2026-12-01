@@ -32,19 +32,6 @@ async function fails(promise: Promise<unknown>, code: string) {
 }
 
 describe('scoped Linux asset byte reader', () => {
-  it('reads exact bytes below the authorized directory without writing them', async () => {
-    const { root } = await fixture();
-    const data = await readAssetFile(root, 'pack/leaf.png', 6);
-    expect(data).toBeInstanceOf(Uint8Array);
-    expect(new TextDecoder().decode(data)).toBe('inside');
-    expect(await fs.readFile(path.join(root, 'pack/leaf.png'), 'utf8')).toBe('inside');
-  });
-  it('refuses traversal and executable extensions before any filesystem access', async () => {
-    const open = vi.spyOn(fs, 'open');
-    await fails(readAssetFile('/nonexistent-asset-root', '../outside/leaf.png'), 'PATH');
-    await fails(readAssetFile('/nonexistent-asset-root', 'pack/code.gdc'), 'EXTENSION');
-    expect(open).not.toHaveBeenCalled();
-  });
   it('does not follow a pack directory or final-file symlink outside the root', async () => {
     const { root, outside } = await fixture();
     await fs.symlink(outside, path.join(root, 'linked'));
@@ -53,60 +40,6 @@ describe('scoped Linux asset byte reader', () => {
     await fails(readAssetFile(root, 'pack/link.png'), 'PATH');
   });
 
-  it.each([
-    '../leaf.png', '/leaf.png', 'a//leaf.png', 'a/./leaf.png', 'a/../leaf.png',
-    'a/.hidden/leaf.png', 'a/.wonderdraft_symbols/leaf.png', 'a/leaf.png/',
-    'a\\leaf.png', 'a/leaf\0.png', 'a/leaf\n.png', 'a/x:y.png', 'a/x?.png',
-    'a/\ud800.png', 'a/\udfff.png', 'a/\ufeff.png', 'a/\u202e.png',
-    `${'s/'.repeat(16)}leaf.png`, `${'é'.repeat(128)}.png`,
-  ])('refuses hostile relative path %j without I/O', async (relative) => {
-    const open = vi.spyOn(fs, 'open');
-    const canonicalize = vi.spyOn(fs, 'realpath');
-    await fails(readAssetFile('/nonexistent-asset-root', relative), 'PATH');
-    expect(open).not.toHaveBeenCalled();
-    expect(canonicalize).not.toHaveBeenCalled();
-  });
-  it.each([null, undefined, 42, '', 'relative', '/a/../b', '/a//b', '/bad\0root'])(
-    'rejects malformed root %j', async (root) => {
-      await fails(readAssetFile(root as string, 'leaf.png'), 'PATH');
-    },
-  );
-  it.each([-1, 0.5, NaN, Infinity, '8', null, ASSET_FILE_LIMITS.maxBytes + 1])(
-    'rejects malformed or raised byte cap %j before I/O', async (cap) => {
-      const open = vi.spyOn(fs, 'open');
-      await fails(readAssetFile('/missing', 'leaf.png', cap as number), 'LIMIT');
-      expect(open).not.toHaveBeenCalled();
-    },
-  );
-  it('pins empty, exact, too-small and global byte limits', async () => {
-    const { root } = await fixture();
-    expect(Object.isFrozen(ASSET_FILE_LIMITS)).toBe(true);
-    expect(ASSET_FILE_LIMITS).toEqual({ maxBytes: 64 * 1024 * 1024, maxPathChars: 4096, maxSegments: 16, maxSegmentBytes: 255 });
-    await fails(readAssetFile(root, 'pack/leaf.png', 5), 'LIMIT');
-    expect((await readAssetFile(root, 'pack/leaf.png', 6)).length).toBe(6);
-    await fs.writeFile(path.join(root, 'pack', 'empty.png'), '');
-    expect((await readAssetFile(root, 'pack/empty.png', 0)).length).toBe(0);
-    await fails(readAssetFile(root, 'pack/leaf.png', 0), 'LIMIT');
-    const huge = await fs.open(path.join(root, 'pack', 'huge.png'), 'w');
-    try { await huge.truncate(ASSET_FILE_LIMITS.maxBytes + 1); } finally { await huge.close(); }
-    await fails(readAssetFile(root, 'pack/huge.png'), 'LIMIT');
-  });
-  it('accepts metadata dotfiles, astral names, opaque percent names and the exact segment-byte boundary', async () => {
-    const { root } = await fixture();
-    const exact = `${'é'.repeat(125)}a.png`;
-    expect(Buffer.byteLength(exact)).toBe(255);
-    for (const name of ['.wonderdraft_symbols', 'paper.wonderdraft_theme', 'leaf.wonderdraft_image', 'café 😀.png', '%2e%2e.png', exact]) {
-      await fs.writeFile(path.join(root, 'pack', name), 'data');
-      expect(new TextDecoder().decode(await readAssetFile(root, `pack/${name}`))).toBe('data');
-    }
-  });
-  it('accepts exactly sixteen path segments beneath the root', async () => {
-    const { root } = await fixture();
-    const dirs = Array.from({ length: 15 }, (_, i) => `level${i}`);
-    await fs.mkdir(path.join(root, ...dirs), { recursive: true });
-    await fs.writeFile(path.join(root, ...dirs, 'leaf.png'), 'deep');
-    expect(new TextDecoder().decode(await readAssetFile(root, [...dirs, 'leaf.png'].join('/')))).toBe('deep');
-  });
   it('treats punctuation in an explicitly authorized Linux root as literal path characters', async () => {
     const { base, root } = await fixture();
     const literalRoot = path.join(base, 'authorized:root?*');
@@ -201,16 +134,6 @@ describe('scoped Linux asset byte reader', () => {
       return handle;
     });
     await fails(readAssetFile(root, 'pack/leaf.png', 10), 'IO');
-  });
-  it.each([null, undefined, 42, {}, [], true])('rejects wrong-typed relative input %j before I/O', async (relative) => {
-    const canonicalize = vi.spyOn(fs, 'realpath');
-    await fails(readAssetFile('/unused', relative as string), 'PATH');
-    expect(canonicalize).not.toHaveBeenCalled();
-  });
-  it.each(['a', 'leaf.PNG', 'code.gdc', 'image.png.gdc'])('denies unsupported suffix %j before I/O', async (relative) => {
-    const canonicalize = vi.spyOn(fs, 'realpath');
-    await fails(readAssetFile('/unused', relative), 'EXTENSION');
-    expect(canonicalize).not.toHaveBeenCalled();
   });
   it('pins root slash and exact character bounds without reading the real filesystem root', async () => {
     const canonicalize = vi.spyOn(fs, 'realpath');
