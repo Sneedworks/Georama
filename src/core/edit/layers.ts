@@ -4,7 +4,7 @@
 import { CommandBus } from './bus.ts';
 import type { VerdictCode } from './command.ts';
 import { layerCommand } from './layer-commands.ts';
-import { TILE, TileGrid } from './tiles.ts';
+import { storedTileBytes, TileGrid } from './tiles.ts';
 import { buildTileWrite, type CellWrite } from './tile-command.ts';
 
 /** D7: the most layers a stack holds. */
@@ -148,7 +148,7 @@ export class EditLayerStack {
         () => {
           this.stack.splice(removedAt, 0, record);
         },
-        this.storedBytes(record.grid),
+        storedTileBytes(record.grid),
       ),
     );
     return done();
@@ -291,13 +291,4 @@ export class EditLayerStack {
     return at;
   }
 
-  private storedBytes(grid: TileGrid): number {
-    const count = Math.ceil(this.width / TILE) * Math.ceil(this.height / TILE);
-    let sum = 0;
-    for (let i = 0; i < count; i += 1) {
-      const tile = grid.tileBytes(i);
-      if (tile !== null) sum += tile.length;
-    }
-    return sum;
-  }
 }

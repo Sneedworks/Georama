@@ -4,7 +4,9 @@
 export const TILE = 128;
 
 // Tile storage lives outside the class, so the grid's public surface is exactly the declared one.
-const storage = new WeakMap<TileGrid, Array<Uint8Array | null>>();
+type TileStorage = Array<Uint8Array | null> | Map<number, Uint8Array>;
+const SPARSE_INDEX_MIN_TILES = 4096;
+const storage = new WeakMap<TileGrid, TileStorage>();
 
 /** Row-major index of the tile that holds cell (x, y). */
 export function tileIndexOf(grid: TileGrid, x: number, y: number): number {
@@ -21,7 +23,24 @@ export function setTile(grid: TileGrid, index: number, bytes: Uint8Array | null)
   const tiles = storage.get(grid);
   // Not reachable through the declared API: a command only writes to the grid it was built from.
   if (tiles === undefined) throw new Error('setTile: unknown grid');
-  tiles[index] = bytes;
+  if (Array.isArray(tiles)) {
+    tiles[index] = bytes;
+  } else {
+    if (bytes === null) {
+      tiles.delete(index);
+      return;
+    }
+    tiles.set(index, bytes);
+    const count = Math.ceil(grid.width / TILE) * Math.ceil(grid.height / TILE);
+    // One-way promotion at 3.125% occupancy. Beyond this point a dense
+    // index is inexpensive relative to retained tile images, and avoids
+    // paying Map lookup/entry costs for every cell access on dense maps.
+    if (tiles.size >= Math.max(64, Math.ceil(count / 32))) {
+      const dense = new Array<Uint8Array | null>(count).fill(null);
+      for (const [i, tile] of tiles) dense[i] = tile;
+      storage.set(grid, dense);
+    }
+  }
 }
 
 export class TileGrid {
@@ -34,12 +53,15 @@ export class TileGrid {
     this.height = height;
     this.channels = channels;
     const count = Math.ceil(width / TILE) * Math.ceil(height / TILE);
-    storage.set(this, new Array<Uint8Array | null>(count).fill(null));
+    // Retain original Array length validation for unusual dimensions.
+    if (count >= SPARSE_INDEX_MIN_TILES && Number.isInteger(count) && count <= 0xffffffff) storage.set(this, new Map());
+    else storage.set(this, new Array<Uint8Array | null>(count).fill(null));
   }
 
   /** Bytes of tile `index` (row-major), or null when the tile is absent. */
   tileBytes(index: number): Uint8Array | null {
-    return storage.get(this)?.[index] ?? null;
+    const tiles = storage.get(this);
+    return (Array.isArray(tiles) ? tiles[index] : tiles?.get(index)) ?? null;
   }
 
   /** The channel values of cell (x, y); zeros when its tile is absent. */
@@ -59,21 +81,41 @@ export class TileGrid {
     const rowBytes = this.width * this.channels;
     const tilesAcross = Math.ceil(this.width / TILE);
     const tilesDown = Math.ceil(this.height / TILE);
-    for (let ty = 0; ty < tilesDown; ty += 1) {
-      for (let tx = 0; tx < tilesAcross; tx += 1) {
-        const tile = this.tileBytes(ty * tilesAcross + tx);
-        if (tile === null) continue;
-        const x0 = tx * TILE;
-        const y0 = ty * TILE;
-        const cols = Math.min(TILE, this.width - x0);
-        const rows = Math.min(TILE, this.height - y0);
-        for (let row = 0; row < rows; row += 1) {
-          const from = row * TILE * this.channels;
-          const to = (y0 + row) * rowBytes + x0 * this.channels;
-          out.set(tile.subarray(from, from + cols * this.channels), to);
-        }
+    const copy = (index: number, tile: Uint8Array): void => {
+      const x0 = (index % tilesAcross) * TILE;
+      const y0 = Math.floor(index / tilesAcross) * TILE;
+      const cols = Math.min(TILE, this.width - x0);
+      const rows = Math.min(TILE, this.height - y0);
+      for (let row = 0; row < rows; row += 1) {
+        const from = row * TILE * this.channels;
+        const to = (y0 + row) * rowBytes + x0 * this.channels;
+        out.set(tile.subarray(from, from + cols * this.channels), to);
+      }
+    };
+    const tiles = storage.get(this);
+    if (tiles instanceof Map) {
+      for (const [index, tile] of tiles) {
+        if (Number.isInteger(index) && index >= 0 && index < tilesAcross * tilesDown) copy(index, tile);
+      }
+    } else {
+      for (let index = 0; index < tilesAcross * tilesDown; index++) {
+        const tile = tiles?.[index];
+        if (tile != null) copy(index, tile);
       }
     }
     return out;
   }
+}
+
+/** Internal layer-history accounting: absent tiles consume no retained image bytes. */
+export function storedTileBytes(grid: TileGrid): number {
+  const tiles = storage.get(grid);
+  const count = Math.ceil(grid.width / TILE) * Math.ceil(grid.height / TILE);
+  let sum = 0;
+  if (tiles instanceof Map) {
+    for (const [index, bytes] of tiles) if (Number.isInteger(index) && index >= 0 && index < count) sum += bytes.length;
+  } else {
+    for (let i = 0; i < count; i++) sum += tiles?.[i]?.length ?? 0;
+  }
+  return sum;
 }
