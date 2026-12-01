@@ -1,0 +1,77 @@
+name: Core performance round 4
+on:
+  push:
+    branches: ['verify/core-performance-round4']
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        candidate:
+          - kind: png
+            head: d05a98a8b7a37cd2d74844c672a6b0934197ae50
+            red: 309eabb473ed13bee81c784d76ac24988ac9b396
+            test: tests/unit/assets-png-pixels.test.ts
+            grep: 'uses native fill for long distance-one matches'
+          - kind: brush
+            head: e49324f0bced617ef2dbba1e96fce265ace996e1
+            red: 8fb39cac36818107915fa58c127cb5cdc4adba09
+            test: tests/unit/edit-stroke-geometry-perf.test.ts
+            grep: 'avoids hashing every distinct stamped cell'
+          - kind: jfa
+            head: 2c42860187e1fb26b44599fef7e06142faecc826
+            red: 200c2562075494e380e5bdcb1756ff73bfad57d5
+            test: tests/unit/core-sdf-jfa.test.ts
+            grep: 'avoids the second seed buffer'
+          - kind: history
+            head: cbc1831ef42fd0dd5034667670904a97f9dd460d
+            red: 02c276967ef18d6cdd3f51a69f3b77f72dee7aeb
+            test: tests/unit/edit-bus.test.ts
+            grep: 'evicts old steps without shifting'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Pin candidate, baseline and verification tool
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp scripts/benchmark-paired-round4.mjs "$RUNNER_TEMP/benchmark-paired-round4.mjs"
+          git worktree add --detach "$RUNNER_TEMP/baseline" 87cda2b862082e8be9bec9511d1dc1554e89cab2
+          git checkout --detach ${{ matrix.candidate.head }}
+          git rev-parse HEAD
+          node --version
+      - run: npm ci
+      - name: Assertion RED
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git checkout --detach ${{ matrix.candidate.red }}
+          set +e
+          npx vitest run ${{ matrix.candidate.test }} -t "${{ matrix.candidate.grep }}" > "$RUNNER_TEMP/red.log" 2>&1
+          rc=$?
+          set -e
+          cat "$RUNNER_TEMP/red.log"
+          git checkout --detach ${{ matrix.candidate.head }}
+          test "$rc" -eq 1
+          grep -F 'AssertionError' "$RUNNER_TEMP/red.log"
+          grep -F '1 failed' "$RUNNER_TEMP/red.log"
+      - run: npm run build
+      - run: npm test
+      - name: Paired benchmark in two fresh Node processes
+        shell: bash
+        run: |
+          set -euo pipefail
+          for cohort in 1 2; do
+            node --expose-gc "$RUNNER_TEMP/benchmark-paired-round4.mjs" "${{ matrix.candidate.kind }}" "$RUNNER_TEMP/baseline" "$PWD" "$cohort"
+          done
