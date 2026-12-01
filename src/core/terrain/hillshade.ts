@@ -13,7 +13,7 @@ export function computeHillshade(options: HillshadeOptions): HillshadeResult {
   const sx = options.cellSizeX ?? 1, sy = options.cellSizeY ?? 1, scale = options.verticalScale ?? 1;
   if (!Number.isFinite(sx) || sx <= 0 || !Number.isFinite(sy) || sy <= 0 ||
       !Number.isFinite(scale) || scale < 0 || !Array.isArray(light) || light.length !== 3 ||
-      !light.every(Number.isFinite) || light[2] < 0) return { ok: false, code: 'INPUT' };
+      !Number.isFinite(light[0]) || !Number.isFinite(light[1]) || !Number.isFinite(light[2]) || light[2] < 0) return { ok: false, code: 'INPUT' };
   const maxLight = Math.max(Math.abs(light[0]), Math.abs(light[1]), light[2]);
   if (maxLight === 0) return { ok: false, code: 'INPUT' };
   const lx = light[0] / maxLight, ly = light[1] / maxLight, lz = light[2] / maxLight;
