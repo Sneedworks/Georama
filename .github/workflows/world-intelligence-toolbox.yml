@@ -1,0 +1,51 @@
+name: World intelligence toolbox acceptance
+on:
+  push:
+    branches: ['verify/world-intelligence-toolbox']
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: git checkout --detach c9840c389570834db2622effe67b58e2c583be71
+      - run: node --version
+      - run: git rev-parse HEAD
+      - run: npm ci
+      - name: Known-answer assertion RED for each new module
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for stage in fields routing models; do
+            case "$stage" in
+              fields) rev=7d83ac1cca38b766b84269ba4b738fe959899ba8; count=3 ;;
+              routing) rev=8be32c6e07935d44fd7b3fff6a8933b6b4c11b03; count=4 ;;
+              models) rev=035d31042dd5d706cedc109592719963be7cc054; count=3 ;;
+            esac
+            git checkout --detach "$rev"
+            set +e
+            npx vitest run "tests/unit/core-world-terrain-$stage.test.ts" -t 'known ' > "$RUNNER_TEMP/red-$stage.log" 2>&1
+            rc=$?
+            set -e
+            cat "$RUNNER_TEMP/red-$stage.log"
+            test "$rc" -eq 1
+            grep -F "$count failed" "$RUNNER_TEMP/red-$stage.log"
+            test "$(grep -c 'AssertionError:' "$RUNNER_TEMP/red-$stage.log")" -eq "$count"
+          done
+          git checkout --detach c9840c389570834db2622effe67b58e2c583be71
+      - run: npm run build
+      - run: npm test
+      - run: npx vitest run tests/unit/core-terrain-flow.test.ts tests/unit/core-terrain-intelligence.test.ts tests/unit/core-terrain-conditioning.test.ts tests/unit/core-world-terrain-fields.test.ts tests/unit/core-world-terrain-routing.test.ts tests/unit/core-world-terrain-models.test.ts
