@@ -1,7 +1,7 @@
-name: Core performance round 4
+name: History eviction follow-up
 on:
   push:
-    branches: ['verify/core-performance-round4']
+    branches: ['verify/history-amortized-eviction-v2']
 permissions:
   contents: read
 jobs:
@@ -11,24 +11,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
         candidate:
-          - kind: png
-            head: d05a98a8b7a37cd2d74844c672a6b0934197ae50
-            red: 309eabb473ed13bee81c784d76ac24988ac9b396
-            test: tests/unit/assets-png-pixels.test.ts
-            grep: 'uses native fill for long distance-one matches'
-          - kind: brush
-            head: e49324f0bced617ef2dbba1e96fce265ace996e1
-            red: 8fb39cac36818107915fa58c127cb5cdc4adba09
-            test: tests/unit/edit-stroke-geometry-perf.test.ts
-            grep: 'avoids hashing every distinct stamped cell'
-          - kind: jfa
-            head: 2c42860187e1fb26b44599fef7e06142faecc826
-            red: 200c2562075494e380e5bdcb1756ff73bfad57d5
-            test: tests/unit/core-sdf-jfa.test.ts
-            grep: 'avoids the second seed buffer'
           - kind: history
-            head: cbc1831ef42fd0dd5034667670904a97f9dd460d
-            red: 02c276967ef18d6cdd3f51a69f3b77f72dee7aeb
+            head: 6ba6416b129f4c6c9986be45d52db6c848cb64f6
+            red: 7edea5fc85ee2aa6eafdeb2b6b8ac50e4dbba2c6
             test: tests/unit/edit-bus.test.ts
             grep: 'evicts old steps without shifting'
     runs-on: ${{ matrix.os }}
