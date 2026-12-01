@@ -199,12 +199,16 @@ function firstDiff(a: unknown, b: unknown, segs: Seg[], inClass: boolean): strin
   // Plain objects: own enumerable keys in UTF-16 order, so insertion order does not matter.
   const ra = oa as Record<string, unknown>;
   const rb = ob as Record<string, unknown>;
-  const ka = new Set(Object.keys(ra));
-  const kb = new Set(Object.keys(rb));
-  const keys = Array.from(new Set(Object.keys(ra).concat(Object.keys(rb)))).sort();
-  for (const key of keys) {
-    if (!ka.has(key) || !kb.has(key)) return fail(key);
-    const d = step(ra[key], rb[key], key);
+  // Compare sorted key lists in lockstep. The first unmatched key is
+  // the same UTF-16-minimum key the old union/Set traversal reported.
+  const ka = Object.keys(ra).sort();
+  const kb = Object.keys(rb).sort();
+  for (let i = 0; i < Math.max(ka.length, kb.length); i++) {
+    const aKey = ka[i], bKey = kb[i];
+    if (aKey === undefined) return fail(bKey);
+    if (bKey === undefined) return fail(aKey);
+    if (aKey !== bKey) return fail(aKey < bKey ? aKey : bKey);
+    const d = step(ra[aKey], rb[aKey], aKey);
     if (d !== undefined) return d;
   }
   return undefined;
