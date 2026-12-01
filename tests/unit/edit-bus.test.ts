@@ -1,6 +1,6 @@
 // Card 2.3, detail v2.2 (bbaee86): acceptance tests A1, A2, A4, A5 and A6 (the bus). RED stage:
 // this file imports modules that do not exist yet (see edit-tiles.test.ts). Synthetic grids only.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Verdict } from '../../src/core/edit/command.ts';
 import { CommandBus } from '../../src/core/edit/bus.ts';
 import { TILE, TileGrid } from '../../src/core/edit/tiles.ts';
@@ -229,5 +229,44 @@ describe('card 2.3 A6: transactions', () => {
       b.execute(must(buildTileWrite(grid, [cell(8, 8, 8)], D1.maxBytes)));
     });
     expect(bus.stats().steps).toBe(2);
+  });
+});
+
+describe('amortized history eviction',()=>{
+  it('evicts old steps without shifting retained entries and preserves undo/redo order',()=>{
+    const bus=new CommandBus({maxSteps:200,maxBytes:1000});
+    let value=0;
+    const shift=vi.spyOn(Array.prototype,'shift');
+    let shifted:number;
+    try{
+      for(let i=1;i<=1800;i++){
+        const before=i-1;
+        bus.execute({label:String(i),bytes:1,apply(){value=i;},revert(){value=before;}});
+      }
+      shifted=shift.mock.calls.length;
+    }finally{shift.mockRestore();}
+    expect(shifted).toBe(0);
+    expect(bus.stats()).toEqual({steps:200,bytes:200});
+    expect(value).toBe(1800);
+    for(let i=1799;i>=1600;i--){expect(bus.undo().ok).toBe(true);expect(value).toBe(i);}
+    expect(bus.stats()).toEqual({steps:0,bytes:0});
+    expect(bus.canUndo()).toBe(false);
+    for(let i=1601;i<=1800;i++){expect(bus.redo().ok).toBe(true);expect(value).toBe(i);}
+    expect(bus.stats()).toEqual({steps:200,bytes:200});
+    expect(bus.canRedo()).toBe(false);
+  });
+  it('releases the evicted prefix while retaining an oversized newest transaction',()=>{
+    const bus=new CommandBus({maxSteps:50,maxBytes:4});
+    let value=0;
+    const command=(n:number,bytes:number)=>({label:'test',bytes,apply(){value+=n;},revert(){value-=n;}});
+    for(let i=0;i<1000;i++)bus.execute(command(1,1));
+    expect(bus.stats()).toEqual({steps:4,bytes:4});
+    bus.transaction('oversized',b=>{b.execute(command(2,3));b.execute(command(4,3));});
+    expect(bus.stats()).toEqual({steps:1,bytes:6});
+    expect(bus.undo().ok).toBe(true);expect(value).toBe(1000);
+    expect(bus.stats()).toEqual({steps:0,bytes:0});
+    expect(bus.redo().ok).toBe(true);expect(value).toBe(1006);
+    bus.undo();bus.execute(command(7,1));
+    expect(value).toBe(1007);expect(bus.canRedo()).toBe(false);
   });
 });
