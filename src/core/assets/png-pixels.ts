@@ -438,9 +438,28 @@ export function decodePngRgba8(
           if (dextra !== 0) distance += readBits(dextra);
           if (distance > outPos) fail('inflate', 'Distance past the start');
           if (outPos + len > expected) fail('size', 'Output past the expected size');
-          for (let j = 0; j < len; j++) {
-            out[outPos] = out[outPos - distance];
-            outPos += 1;
+          if (len >= 32 && distance === 1) {
+            out.fill(out[outPos - 1], outPos, outPos + len);
+            outPos += len;
+          } else if (len >= 32 && distance >= len) {
+            out.copyWithin(outPos, outPos - distance, outPos - distance + len);
+            outPos += len;
+          } else if (len >= 128 && distance >= 2) {
+            // Copy only already-produced bytes. Each iteration extends the
+            // periodic prefix, preserving the sequential overlap semantics.
+            const start = outPos - distance;
+            let written = 0;
+            while (written < len) {
+              const n = Math.min(distance + written, len - written);
+              out.copyWithin(outPos + written, start, start + n);
+              written += n;
+            }
+            outPos += len;
+          } else {
+            for (let j = 0; j < len; j++) {
+              out[outPos] = out[outPos - distance];
+              outPos += 1;
+            }
           }
         }
       }
