@@ -1,0 +1,70 @@
+name: Huffman and terrain reconciliation
+on:
+  push:
+    branches: ['verify/huffman-world-reconciliation']
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        candidate:
+          - kind: huffman
+            head: 6724ecb6ffccd5d2860aa4f3be55d1c628539b47
+          - kind: terrain
+            head: bdc244bb65c6580ca78e2f2aa4527424f535061d
+          - kind: world
+            head: 40b8744778f61e68ac7b3adad8ef2dba198412f1
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Pin candidate, baseline and verification tool
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp scripts/benchmark-huffman-current.mjs "$RUNNER_TEMP/benchmark-huffman-current.mjs"
+          git worktree add --detach "$RUNNER_TEMP/baseline" bad15c096cd2ef3d3cce255c2357fdbcf4bbd285
+          git checkout --detach ${{ matrix.candidate.head }}
+          git rev-parse HEAD
+          node --version
+      - run: npm ci
+      - name: Assertion RED on current upstream
+        if: runner.os == 'Linux' && matrix.candidate.kind == 'huffman'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git checkout --detach 526673b9783631bcdc918ae9cb6f1e3d2298d6cd
+          set +e
+          npx vitest run tests/unit/assets-png-pixels.test.ts -t 'builds a bounded lookup' > "$RUNNER_TEMP/red.log" 2>&1
+          rc=$?
+          set -e
+          cat "$RUNNER_TEMP/red.log"
+          git checkout --detach ${{ matrix.candidate.head }}
+          test "$rc" -eq 1
+          grep -F 'AssertionError' "$RUNNER_TEMP/red.log"
+          grep -F '1 failed' "$RUNNER_TEMP/red.log"
+      - run: npm run build
+      - run: npm test
+      - name: Focused D4 tests
+        if: matrix.candidate.kind == 'terrain'
+        run: npx vitest run tests/unit/core-terrain-flow.test.ts tests/unit/core-terrain-intelligence.test.ts tests/unit/core-terrain-conditioning.test.ts
+      - name: Focused world intelligence tests
+        if: matrix.candidate.kind == 'world'
+        run: npx vitest run tests/unit/core-terrain-flow.test.ts tests/unit/core-terrain-intelligence.test.ts tests/unit/core-terrain-conditioning.test.ts tests/unit/core-world-terrain-fields.test.ts tests/unit/core-world-terrain-routing.test.ts tests/unit/core-world-terrain-models.test.ts
+      - name: Paired PNG benchmark in two fresh Node processes
+        if: matrix.candidate.kind == 'huffman'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for cohort in 1 2; do
+            node --expose-gc "$RUNNER_TEMP/benchmark-huffman-current.mjs" png "$RUNNER_TEMP/baseline" "$PWD" "$cohort"
+          done
