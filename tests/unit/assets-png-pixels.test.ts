@@ -1114,3 +1114,61 @@ describe('bounded DEFLATE bulk decoding', () => {
     expect(original).toEqual(before);
   });
 });
+
+describe('bounded DEFLATE prefix lookup', () => {
+  it('builds a bounded lookup only after sustained symbol decoding', () => {
+    const width=64,height=64;
+    const raw=new Uint8Array(height*(1+width*4));
+    for(let i=0;i<raw.length;i++) if(i%(1+width*4)) raw[i]=(i*43)&255;
+    // Emit literals explicitly: zlib may select stored blocks for noisy data.
+    const bits=new BitWriter().lsb(1,1).lsb(1,2);
+    for(const v of raw) {
+      if(v<144) bits.msb(0x30+v,8);
+      else bits.msb(0x190+v-144,9);
+    }
+    bits.msb(0,7);
+    const deflate=bits.bytes();
+    expect(new Uint8Array(inflateRawSync(deflate))).toEqual(raw);
+    const png=replaceIdat(testPng({width,height,colorType:6,raw}),zlibFrom(deflate,raw));
+    const expected=decodePngRgba8(testPng({width,height,colorType:6,raw,level:0})).rgba;
+    const orig=Uint16Array;
+    let prefixTables=0;
+    vi.stubGlobal('Uint16Array',new Proxy(orig,{construct(target,args,newTarget){
+      if(args[0]===512)prefixTables++;
+      return Reflect.construct(target,args,newTarget);
+    }}));
+    let decoded:ReturnType<typeof decodePngRgba8>;
+    try{decoded=decodePngRgba8(png);}finally{vi.unstubAllGlobals();}
+    expect(decoded.rgba).toEqual(expected);
+    expect(prefixTables).toBeGreaterThan(0);
+  });
+
+
+  it('rejects a reserved fixed length after the prefix table is active', () => {
+    const raw = new Uint8Array(257);
+    const bits = new BitWriter().lsb(1,1).lsb(1,2);
+    for (let i=0;i<128;i++) bits.msb(0x30,8);
+    bits.msb(0xc6,8); // reserved literal/length symbol 286
+    bits.msb(0,7);
+    const png = replaceIdat(testPng({width:64,height:1,colorType:6,raw}),zlibFrom(bits.bytes(),raw));
+    expect(codeOf(() => decodePngRgba8(png))).toBe('inflate');
+    expect(() => decodePngRgba8(png)).toThrow('Invalid length code');
+  });
+  it('does not allocate a prefix table for short fixed blocks', () => {
+    const raw = new Uint8Array(5);
+    const bits = new BitWriter().lsb(1,1).lsb(1,2);
+    for (const v of raw) bits.msb(0x30+v,8);
+    bits.msb(0,7);
+    const png = replaceIdat(testPng({width:1,height:1,colorType:6,raw}),zlibFrom(bits.bytes(),raw));
+    const orig = Uint16Array;
+    let tables = 0;
+    vi.stubGlobal('Uint16Array',new Proxy(orig,{construct(target,args,newTarget){
+      if(args[0]===512)tables++;
+      return Reflect.construct(target,args,newTarget);
+    }}));
+    let decoded: ReturnType<typeof decodePngRgba8>;
+    try { decoded=decodePngRgba8(png); } finally { vi.unstubAllGlobals(); }
+    expect(decoded.rgba).toEqual(new Uint8Array(4));
+    expect(tables).toBe(0);
+  });
+});
