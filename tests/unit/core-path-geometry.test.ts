@@ -30,10 +30,10 @@ describe('portable path geometry', () => {
 it('avoids allocating a finite-check array for every path sample', () => {
   const every = Array.prototype.every;
   let checks = 0;
-  Array.prototype.every = function<T>(this:T[], predicate:(value:T,index:number,array:T[])=>unknown, thisArg?:unknown):boolean {
+  Reflect.set(Array.prototype,'every',function<T>(this:T[], predicate:(value:T,index:number,array:T[])=>unknown, thisArg?:unknown):boolean {
     if (predicate === Number.isFinite && this.length === 5) checks++;
     return every.call(this,predicate,thisArg);
-  };
+  });
   let result:ReturnType<typeof samplePath>;
   try { result=samplePath([{x:0,y:0},{x:1000,y:0}],0.5,2); }
   finally { Array.prototype.every=every; }
