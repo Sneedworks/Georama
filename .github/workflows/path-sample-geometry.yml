@@ -1,0 +1,54 @@
+name: Path geometry paired acceptance
+on:
+  push:
+    branches: ['verify/path-sample-geometry']
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Pin baseline and candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp scripts/benchmark-path-sample.mjs "$RUNNER_TEMP/benchmark-path-sample.mjs"
+          git worktree add --detach "$RUNNER_TEMP/baseline" 777b6f2871260aa4fa3b976914759c0d5c393279
+          git checkout --detach d93a6c75c3418aaf4fb6ddce542c1ce132be1580
+      - run: npm ci
+      - name: Assertion RED
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git checkout --detach 96088817e2c75a9de57766c974095d02a7c23b9b
+          set +e
+          npx vitest run tests/unit/core-path-geometry.test.ts -t 'avoids allocating' > "$RUNNER_TEMP/red.log" 2>&1
+          rc=$?
+          set -e
+          cat "$RUNNER_TEMP/red.log"
+          git checkout --detach d93a6c75c3418aaf4fb6ddce542c1ce132be1580
+          test "$rc" -eq 1
+          grep -F 'AssertionError' "$RUNNER_TEMP/red.log"
+          grep -F '1 failed' "$RUNNER_TEMP/red.log"
+      - run: npm run build
+      - run: npm test
+      - name: Paired timing
+        shell: bash
+        run: |
+          set -euo pipefail
+          for cohort in 1 2; do
+            node --expose-gc "$RUNNER_TEMP/benchmark-path-sample.mjs" path "$RUNNER_TEMP/baseline" "$PWD" "$cohort"
+          done
