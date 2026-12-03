@@ -1,0 +1,55 @@
+name: December 3 reconciliation acceptance
+on:
+  push:
+    branches: ['verify/dec03-reconciliation']
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        candidate:
+          - kind: brush
+            head: 2099ae9bd289b4b4ff43ada9855c30a13b103a17
+          - kind: terrain
+            head: 232689b893e31a685ff186ea4c43f1012832c8bf
+          - kind: world
+            head: 1415bfbd8c7e6c5e89c650b3132d7acdc078310a
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Pin candidate and baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp scripts/benchmark-paired-round4.mjs "$RUNNER_TEMP/benchmark-paired-round4.mjs"
+          git worktree add --detach "$RUNNER_TEMP/baseline" 777b6f2871260aa4fa3b976914759c0d5c393279
+          git checkout --detach ${{ matrix.candidate.head }}
+          git rev-parse HEAD
+          node --version
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - name: Focused D4 tests
+        if: matrix.candidate.kind == 'terrain'
+        run: npx vitest run tests/unit/core-terrain-flow.test.ts tests/unit/core-terrain-intelligence.test.ts tests/unit/core-terrain-conditioning.test.ts
+      - name: Focused world tests
+        if: matrix.candidate.kind == 'world'
+        run: npx vitest run tests/unit/core-terrain-flow.test.ts tests/unit/core-terrain-intelligence.test.ts tests/unit/core-terrain-conditioning.test.ts tests/unit/core-world-terrain-fields.test.ts tests/unit/core-world-terrain-routing.test.ts tests/unit/core-world-terrain-models.test.ts
+      - name: Paired brush benchmarks
+        if: matrix.candidate.kind == 'brush'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for cohort in 1 2; do
+            node --expose-gc "$RUNNER_TEMP/benchmark-paired-round4.mjs" brush "$RUNNER_TEMP/baseline" "$PWD" "$cohort"
+          done
