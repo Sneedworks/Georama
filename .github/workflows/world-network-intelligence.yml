@@ -1,0 +1,44 @@
+name: World network intelligence acceptance
+on:
+  push:
+    branches: ['verify/world-network-intelligence']
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: git checkout --detach 0bf1852c201ea30569ae259fff88401dd690c8d2
+      - run: node --version
+      - run: git rev-parse HEAD
+      - run: npm ci
+      - name: Known-answer assertion RED
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git checkout --detach 47c4102182274b1aca4057e97a0027f2e5aa57f3
+          set +e
+          npx vitest run tests/unit/core-world-network.test.ts -t 'known ' > "$RUNNER_TEMP/red.log" 2>&1
+          rc=$?
+          set -e
+          cat "$RUNNER_TEMP/red.log"
+          git checkout --detach 0bf1852c201ea30569ae259fff88401dd690c8d2
+          test "$rc" -eq 1
+          grep -F '4 failed' "$RUNNER_TEMP/red.log"
+          test "$(grep -c 'AssertionError:' "$RUNNER_TEMP/red.log")" -eq 4
+      - run: npm run build
+      - run: npm test
+      - run: npx vitest run tests/unit/core-world-network.test.ts tests/unit/core-world-terrain-fields.test.ts tests/unit/core-world-terrain-routing.test.ts tests/unit/core-world-terrain-models.test.ts tests/unit/core-terrain-flow.test.ts tests/unit/core-terrain-intelligence.test.ts tests/unit/core-terrain-conditioning.test.ts
