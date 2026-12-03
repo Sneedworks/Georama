@@ -5,6 +5,9 @@ The standalone `scripts/benchmark-core.ts` compares the performance of Georama's
 installation, personal `.wonderdraft_map` files, proprietary textures or GPU are
 required. It is an **observational tool**, not a correctness or performance gate.
 
+For controlled baseline/candidate comparisons and performance claims, see
+[Performance measurement methodology](BENCHMARK-METHODOLOGY.md).
+
 Run with the project's supported verification environment, **Node 22**:
 
 ```sh

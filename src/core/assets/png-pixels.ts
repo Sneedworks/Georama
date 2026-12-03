@@ -93,6 +93,9 @@ interface HuffmanTable {
   firstCode: Int32Array;
   firstSym: Int32Array;
   symbols: Int32Array;
+  // Lazy bounded prefix table; short-lived dynamic trees need not build it.
+  fast?: Uint16Array;
+  lookups: number;
 }
 
 function buildHuffman(lengths: Uint8Array, count: number, allowUnusedCodes: boolean): HuffmanTable {
@@ -135,7 +138,25 @@ function buildHuffman(lengths: Uint8Array, count: number, allowUnusedCodes: bool
     index += counts[len];
     code = (code + counts[len]) << 1;
   }
-  return { maxLen, counts, firstCode, firstSym, symbols };
+  return { maxLen, counts, firstCode, firstSym, symbols, fast: undefined, lookups: 0 };
+}
+
+const FAST_BITS = 9;
+const FAST_SIZE = 1 << FAST_BITS;
+
+/** Fill all suffixes for codes no longer than FAST_BITS, in wire bit order. */
+function buildPrefix(table: HuffmanTable): Uint16Array {
+  const fast = new Uint16Array(FAST_SIZE);
+  for (let len = 1; len <= Math.min(FAST_BITS, table.maxLen); len++) {
+    for (let k = 0; k < table.counts[len]; k++) {
+      const code = table.firstCode[len] + k;
+      let reverse = 0;
+      for (let bit = 0; bit < len; bit++) reverse = (reverse << 1) | ((code >>> bit) & 1);
+      const entry = (table.symbols[table.firstSym[len] + k] << 4) | len;
+      for (let i = reverse; i < FAST_SIZE; i += 1 << len) fast[i] = entry;
+    }
+  }
+  return fast;
 }
 
 function fixedLiteralLengths(): Uint8Array {
@@ -330,11 +351,29 @@ export function decodePngRgba8(
     return bit;
   };
   const readBits = (n: number): number => {
-    let value = 0;
-    for (let i = 0; i < n; i++) value |= readBit() << i;
-    return value >>> 0;
+    if (bitPos + n > bitEnd) fail('inflate', 'Truncated DEFLATE stream');
+    const byte = bitPos >>> 3;
+    const shift = bitPos & 7;
+    let value = stream[byte];
+    if (shift + n > 8) value |= stream[byte + 1] << 8;
+    if (shift + n > 16) value |= stream[byte + 2] << 16;
+    bitPos += n;
+    return (value >>> shift) & ((1 << n) - 1);
   };
   const decodeSymbol = (table: HuffmanTable): number => {
+    // Defer setup until the same tree has actually decoded enough symbols.
+    // Unused entries and long codes retain the original checked bit walk.
+    if (!table.fast && ++table.lookups === 64 && table.maxLen > 0) table.fast = buildPrefix(table);
+    const fast = table.fast;
+    if (fast && bitPos + FAST_BITS <= bitEnd) {
+      const byte = bitPos >>> 3;
+      const bits = ((stream[byte] | (stream[byte + 1] << 8)) >>> (bitPos & 7)) & (FAST_SIZE - 1);
+      const entry = fast[bits];
+      if (entry !== 0) {
+        bitPos += entry & 15;
+        return entry >>> 4;
+      }
+    }
     let code = 0;
     for (let len = 1; len <= table.maxLen; len++) {
       code = (code << 1) | readBit();
@@ -438,9 +477,28 @@ export function decodePngRgba8(
           if (dextra !== 0) distance += readBits(dextra);
           if (distance > outPos) fail('inflate', 'Distance past the start');
           if (outPos + len > expected) fail('size', 'Output past the expected size');
-          for (let j = 0; j < len; j++) {
-            out[outPos] = out[outPos - distance];
-            outPos += 1;
+          if (len >= 32 && distance === 1) {
+            out.fill(out[outPos - 1], outPos, outPos + len);
+            outPos += len;
+          } else if (len >= 32 && distance >= len) {
+            out.copyWithin(outPos, outPos - distance, outPos - distance + len);
+            outPos += len;
+          } else if (len >= 128 && distance >= 2) {
+            // Copy only already-produced bytes. Each iteration extends the
+            // periodic prefix, preserving the sequential overlap semantics.
+            const start = outPos - distance;
+            let written = 0;
+            while (written < len) {
+              const n = Math.min(distance + written, len - written);
+              out.copyWithin(outPos + written, start, start + n);
+              written += n;
+            }
+            outPos += len;
+          } else {
+            for (let j = 0; j < len; j++) {
+              out[outPos] = out[outPos - distance];
+              outPos += 1;
+            }
           }
         }
       }

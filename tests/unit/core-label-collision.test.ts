@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { selectNonOverlappingLabels, type LabelBox } from '../../src/core/labels/collision';
 
 const box = (x: number, y: number, width: number, height: number): LabelBox =>
@@ -106,6 +106,93 @@ describe('D3 portable collision filtering for synthetic label boxes', () => {
         (isFree ? accepted : rejected).push(i);
       }
       expect(selectNonOverlappingLabels(boxes)).toEqual({ ok: true, accepted, rejected });
+    }
+  });
+});
+
+describe('large label selections', () => {
+  function oracle(boxes: readonly LabelBox[]) {
+    const accepted: number[] = [], rejected: number[] = [];
+    for (let i = 0; i < boxes.length; i++) {
+      const c = boxes[i];
+      const hit = accepted.some(j => {
+        const p = boxes[j];
+        return c.x < p.x + p.width && c.x + c.width > p.x &&
+          c.y < p.y + p.height && c.y + c.height > p.y;
+      });
+      (hit ? rejected : accepted).push(i);
+    }
+    return { ok: true, accepted, rejected };
+  }
+
+  it('avoids the quadratic accepted-array scan for sparse large selections', () => {
+    const labels = Array.from({ length: 4096 }, (_, i) =>
+      box((i % 64) * 4, Math.floor(i / 64) * 4, 2, 2));
+    let visits = 0;
+    const original = Array.prototype.some;
+    const spy = vi.spyOn(Array.prototype, 'some').mockImplementation(function (
+      this: unknown[], predicate: (value: unknown, index: number, array: unknown[]) => unknown, thisArg?: unknown,
+    ) {
+      return original.call(this, (value, index, array) => {
+        visits++;
+        return predicate.call(thisArg, value, index, array);
+      });
+    });
+    let result: ReturnType<typeof selectNonOverlappingLabels>;
+    try { result = selectNonOverlappingLabels(labels); }
+    finally { spy.mockRestore(); }
+    expect(result).toEqual({ ok: true, accepted: labels.map((_, i) => i), rejected: [] });
+    // The small-set linear prefix remains permitted. This counts visits through
+    // the old accepted-array scan, not all spatial-index comparisons.
+    expect(visits).toBeLessThan(40000);
+  });
+
+  it('matches the pairwise oracle after indexing, including touching, huge and mixed extents', () => {
+    let seed = 0x7d263ed3;
+    const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+    for (let batch = 0; batch < 12; batch++) {
+      const labels = Array.from({ length: 128 }, (_, i) => box((i % 16) * 4 - 40, Math.floor(i / 16) * 4 - 16, 2, 2));
+      for (let i = 0; i < 256; i++) labels.push(box(random() * 160 - 80, random() * 160 - 80,
+        random() * 16 + 0.125, random() * 16 + 0.125));
+      labels.push(box(-Number.MAX_VALUE, -Number.MAX_VALUE, Number.MAX_VALUE, Number.MAX_VALUE));
+      labels.push(box(Number.MAX_VALUE / 2, Number.MAX_VALUE / 2, Number.MAX_VALUE / 2, Number.MAX_VALUE / 2));
+      labels.push(box(-2, -2, 4, 4), box(2, 2, 2, 2), box(2, 2, 2, 2));
+      expect(selectNonOverlappingLabels(labels)).toEqual(oracle(labels));
+      expect(selectNonOverlappingLabels([...labels].reverse())).toEqual(oracle([...labels].reverse()));
+    }
+    const dense = Array.from({ length: 4096 }, () => box(0, 0, 1, 1));
+    expect(selectNonOverlappingLabels(dense)).toEqual(oracle(dense));
+  });
+});
+
+describe('adaptive collision gating', () => {
+  it('keeps the original scan for medium and heavily overlapping selections', () => {
+    const original = Uint8Array;
+    const allocations: number[] = [];
+    vi.stubGlobal('Uint8Array', new Proxy(original, { construct(target, args, newTarget) {
+      if (typeof args[0] === 'number') allocations.push(args[0]);
+      return Reflect.construct(target, args, newTarget);
+    } }));
+    try {
+      expect(selectNonOverlappingLabels(Array.from({length: 1024}, (_, i) => box(i * 3, 0, 2, 2))).ok).toBe(true);
+      expect(selectNonOverlappingLabels(Array.from({length: 4096}, () => box(0, 0, 2, 2)))).toMatchObject({ok: true, accepted: [0]});
+    } finally { vi.unstubAllGlobals(); }
+    expect(allocations).toEqual([]);
+  });
+  it('matches the independent greedy oracle on indexed-size mixed and stripe layouts', () => {
+    let seed = 0x126738ab;
+    const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+    for (const kind of ['mixed', 'stripes', 'outlier']) {
+      const labels = Array.from({length: 4096}, (_, i) => kind === 'stripes'
+        ? box(0, i * 2, 10000, 2) : box(random() * 256, random() * 256, 1 + random() * 4, 1 + random() * 4));
+      if (kind === 'outlier') labels[4095] = box(1e200, -1e200, 1e190, 1e190);
+      const accepted: number[] = [], rejected: number[] = [];
+      for (let i = 0; i < labels.length; i++) {
+        const c = labels[i];
+        const hit = accepted.some(j => { const p = labels[j]; return c.x < p.x + p.width && c.x + c.width > p.x && c.y < p.y + p.height && c.y + c.height > p.y; });
+        (hit ? rejected : accepted).push(i);
+      }
+      expect(selectNonOverlappingLabels(labels)).toEqual({ok: true, accepted, rejected});
     }
   });
 });

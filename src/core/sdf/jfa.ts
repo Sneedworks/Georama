@@ -75,6 +75,7 @@ export function jumpFloodReference(grid: ClassGrid): JfaVerdict {
     return { ok: true, seeds, outline: new Uint8Array(width * height) };
   }
   const outline = new Uint8Array(width * height);
+  let coastCount = 0;
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const p = y * width + x;
@@ -85,10 +86,10 @@ export function jumpFloodReference(grid: ClassGrid): JfaVerdict {
       else if (y > 0 && land[p - width] !== v) coast = true;
       else if (y + 1 < height && land[p + width] !== v) coast = true;
       outline[p] = coast ? 255 : 0;
+      if (coast) coastCount++;
     }
   }
   let cur = new Uint16Array(2 * width * height);
-  let nxt = new Uint16Array(2 * width * height);
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const p = y * width + x;
@@ -101,6 +102,10 @@ export function jumpFloodReference(grid: ClassGrid): JfaVerdict {
       }
     }
   }
+  // A seed at its own coordinate has distance zero in every pass.
+  // If every cell is a seed, no propagation or second buffer is needed.
+  if (coastCount === width * height) return { ok: true, seeds: cur, outline };
+  let nxt = new Uint16Array(2 * width * height);
   const side = width > height ? width : height;
   let passes = 0;
   let cover = 1;
@@ -111,50 +116,41 @@ export function jumpFloodReference(grid: ClassGrid): JfaVerdict {
   for (let k = passes - 1; k >= 0; k--) {
     const s = 2 ** k;
     for (let y = 0; y < height; y++) {
+      const row = y * width;
+      const y0 = y >= s ? y - s : y;
+      const y1 = y + s < height ? y + s : y;
       for (let x = 0; x < width; x++) {
-        const p = y * width + x;
-        let bestDsq = 0;
-        let bestCy = 0;
-        let bestCx = 0;
-        let found = false;
-        const selfX = cur[2 * p];
-        if (selfX !== JFA_SENTINEL) {
-          const selfY = cur[2 * p + 1];
-          bestDsq = (selfX - x) * (selfX - x) + (selfY - y) * (selfY - y);
-          bestCy = selfY;
-          bestCx = selfX;
-          found = true;
+        const p = row + x;
+        if (outline[p] === 255) {
+          nxt[2 * p] = x;
+          nxt[2 * p + 1] = y;
+          continue;
         }
-        for (let dy = -s; dy <= s; dy += s) {
-          for (let dx = -s; dx <= s; dx += s) {
-            if (dx === 0 && dy === 0) continue;
-            const qx = x + dx;
-            const qy = y + dy;
-            if (qx < 0 || qy < 0 || qx >= width || qy >= height) continue;
-            const q = qy * width + qx;
-            const cx = cur[2 * q];
+        let bestDsq = Infinity;
+        let bestCy = JFA_SENTINEL;
+        let bestCx = JFA_SENTINEL;
+        const x0 = x >= s ? x - s : x;
+        const x1 = x + s < width ? x + s : x;
+        // The clipped stencil includes the centre and each valid neighbour.
+        // Row addressing and bounds are outside the innermost seed comparison.
+        for (let qy = y0; qy <= y1; qy += s) {
+          let q = 2 * (qy * width + x0);
+          for (let qx = x0; qx <= x1; qx += s, q += 2 * s) {
+            const cx = cur[q];
             if (cx === JFA_SENTINEL) continue;
-            const cy = cur[2 * q + 1];
-            const dsq = (cx - x) * (cx - x) + (cy - y) * (cy - y);
-            if (
-              !found ||
-              dsq < bestDsq ||
-              (dsq === bestDsq && (cy < bestCy || (cy === bestCy && cx < bestCx)))
-            ) {
+            const cy = cur[q + 1];
+            const dx = cx - x, dy = cy - y;
+            const dsq = dx * dx + dy * dy;
+            if (dsq < bestDsq ||
+                (dsq === bestDsq && (cy < bestCy || (cy === bestCy && cx < bestCx)))) {
               bestDsq = dsq;
               bestCy = cy;
               bestCx = cx;
-              found = true;
             }
           }
         }
-        if (found) {
-          nxt[2 * p] = bestCx;
-          nxt[2 * p + 1] = bestCy;
-        } else {
-          nxt[2 * p] = JFA_SENTINEL;
-          nxt[2 * p + 1] = JFA_SENTINEL;
-        }
+        nxt[2 * p] = bestCx;
+        nxt[2 * p + 1] = bestCy;
       }
     }
     const tmp = cur;
